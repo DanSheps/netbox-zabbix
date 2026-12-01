@@ -2,6 +2,8 @@ from django import forms
 from django.utils.translation import gettext_lazy as _
 
 from netbox.forms import PrimaryModelBulkEditForm
+from netbox_zabbix.choices import ZabbixHostStatusChoices
+from utilities.forms import add_blank_choice
 from utilities.forms.fields import DynamicModelChoiceField
 from utilities.forms.rendering import FieldSet
 from utilities.forms.widgets import BulkEditNullBooleanSelect
@@ -24,13 +26,16 @@ class ZabbixHostGroupBulkEditForm(PrimaryModelBulkEditForm):
 
 
 class ZabbixHostBulkEditForm(PrimaryModelBulkEditForm):
-    # TODO: add server
-    # TODO: add proxy
-    # TODO: add groups
+    status = forms.ChoiceField(
+        choices=add_blank_choice(ZabbixHostStatusChoices),
+        required=False,
+        label=_('Status'),
+    )
 
     model = ZabbixHost
     fieldsets = (
         FieldSet(
+            'status',
             'description',
         ),
     )

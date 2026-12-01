@@ -3,6 +3,8 @@ from django.utils.translation import gettext as _
 
 from dcim.models import MACAddress
 from netbox.forms import PrimaryModelFilterSetForm
+from netbox_zabbix.choices import ZabbixHostStatusChoices
+from utilities.forms import BOOLEAN_WITH_BLANK_CHOICES
 from utilities.forms.fields import DynamicModelMultipleChoiceField, TagFilterField
 from utilities.forms.rendering import FieldSet
 
@@ -42,6 +44,8 @@ class ZabbixHostFilterForm(PrimaryModelFilterSetForm):
             'filter_id',
         ),
         FieldSet(
+            'status',
+            'pending',
             'template_id',
             'server_id',
             'group_id',
@@ -51,6 +55,16 @@ class ZabbixHostFilterForm(PrimaryModelFilterSetForm):
         FieldSet('tag', name=_('Tags')),
     )
 
+    status = forms.MultipleChoiceField(
+        choices=ZabbixHostStatusChoices,
+        required=False,
+        label=_('Status'),
+    )
+    pending = forms.NullBooleanField(
+        required=False,
+        label=_('Has pending changes'),
+        widget=forms.Select(choices=BOOLEAN_WITH_BLANK_CHOICES),
+    )
     server_id = DynamicModelMultipleChoiceField(
         queryset=ZabbixServer.objects.all(),
         required=False,

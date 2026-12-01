@@ -1,4 +1,5 @@
 from django import forms
+from django.contrib.contenttypes.models import ContentType
 from django.utils.translation import gettext as _
 
 from dcim.models import (
@@ -14,19 +15,26 @@ from dcim.models import (
     DeviceRole,
 )
 from extras.models import Tag
+from ipam.models import IPAddress
 from netbox.forms import PrimaryModelForm, NetBoxModelForm
 from netbox_zabbix.choices import (
+    ZabbixHostStatusChoices,
     ZabbixHostInterfaceTypeChoices,
     ZabbixHostInterfaceConnectionChoices,
+    ZabbixHostInterfaceSNMPAuthProtocolChoices,
+    ZabbixHostInterfaceSNMPPrivacyProtocolChoices,
+    ZabbixHostInterfaceSNMPSecurityChoices,
+    ZabbixHostInterfaceSNMPVersionChoices,
 )
-from netbox_zabbix.models.zabbix import ZabbixHostTemplate
 from tenancy.models import TenantGroup, Tenant
 from utilities.forms.fields import (
     CommentField,
     DynamicModelChoiceField,
     DynamicModelMultipleChoiceField,
 )
+from utilities.forms import add_blank_choice
 from utilities.forms.rendering import FieldSet, TabbedGroups
+from virtualization.models import VirtualMachine, ClusterType, ClusterGroup, Cluster
 
 from netbox_zabbix.models import *
 
@@ -35,18 +43,24 @@ __all__ = (
     'ZabbixHostForm',
     'ZabbixHostInterfaceForm',
     'ZabbixHostInterfaceSNMPForm',
+    'ZabbixInterfaceTemplateForm',
     'ZabbixManagedHostTemplateForm',
 )
 
-from virtualization.models import VirtualMachine, ClusterType, ClusterGroup, Cluster
-
 
 class ZabbixHostGroupForm(PrimaryModelForm):
+    server = DynamicModelChoiceField(
+        queryset=ZabbixServer.objects.all(),
+        required=True,
+        selector=True,
+        label=_('Zabbix Server'),
+    )
 
     comments = CommentField()
 
     fieldsets = (
         FieldSet(
+            'server',
             'name',
             'description',
         ),
@@ -55,6 +69,7 @@ class ZabbixHostGroupForm(PrimaryModelForm):
     class Meta:
         model = ZabbixHostGroup
         fields = (
+            'server',
             'name',
             'description',
             'comments',
@@ -70,29 +85,39 @@ class ZabbixHostForm(PrimaryModelForm):
         selector=True,
         label=_('Zabbix Server'),
     )
+    status = forms.ChoiceField(
+        choices=ZabbixHostStatusChoices,
+        required=True,
+        initial=ZabbixHostStatusChoices.MONITORED,
+        label=_('Status'),
+    )
     proxy_group = DynamicModelChoiceField(
         queryset=ZabbixProxyGroup.objects.all(),
         required=False,
         selector=True,
         label=_('Zabbix Proxy Group'),
+        query_params={'server_id': '$server'},
     )
     proxy = DynamicModelChoiceField(
         queryset=ZabbixProxy.objects.all(),
         required=False,
         selector=True,
         label=_('Zabbix Proxy'),
+        query_params={'server_id': '$server'},
     )
     templates = DynamicModelMultipleChoiceField(
         queryset=ZabbixTemplate.objects.all(),
-        required=True,
+        required=False,
         selector=True,
         label=_('Templates'),
+        query_params={'server_id': '$server'},
     )
     groups = DynamicModelMultipleChoiceField(
         queryset=ZabbixHostGroup.objects.all(),
         required=True,
         selector=True,
         label=_('Host Groups'),
+        query_params={'server_id': '$server'},
     )
     device = DynamicModelChoiceField(
         queryset=Device.objects.all(),
@@ -104,13 +129,13 @@ class ZabbixHostForm(PrimaryModelForm):
         queryset=VirtualDeviceContext.objects.all(),
         required=False,
         selector=True,
-        label=_('Virtual Machine'),
+        label=_('Virtual Device Context'),
     )
     vc = DynamicModelChoiceField(
         queryset=VirtualChassis.objects.all(),
         required=False,
         selector=True,
-        label=_('Virtual Machine'),
+        label=_('Virtual Chassis'),
     )
     virtual_machine = DynamicModelChoiceField(
         queryset=VirtualMachine.objects.all(),
@@ -124,6 +149,7 @@ class ZabbixHostForm(PrimaryModelForm):
     fieldsets = (
         FieldSet(
             'server',
+            'status',
             'templates',
         ),
         FieldSet(
@@ -142,6 +168,7 @@ class ZabbixHostForm(PrimaryModelForm):
         FieldSet(
             'proxy_group',
             'proxy',
+            name=_('Monitored By'),
         ),
         FieldSet(
             'description',
@@ -152,11 +179,10 @@ class ZabbixHostForm(PrimaryModelForm):
         model = ZabbixHost
         fields = (
             'server',
+            'status',
             'templates',
             'proxy_group',
             'proxy',
-            'device',
-            'virtual_machine',
             'groups',
             'description',
             'comments',
@@ -169,7 +195,7 @@ class ZabbixHostForm(PrimaryModelForm):
         # Initialize helper selectors
         instance = kwargs.get('instance')
         initial = kwargs.get('initial', {}).copy()
-        if instance:
+        if instance and instance.assigned_object:
             if type(instance.assigned_object) is Device:
                 initial['device'] = instance.assigned_object
             elif type(instance.assigned_object) is VirtualDeviceContext:
@@ -187,13 +213,8 @@ class ZabbixHostForm(PrimaryModelForm):
         # Handle object assignment
         selected_objects = [
             field
-            for field in (
-                'device',
-                'virtual_machine',
-                'vdc',
-                'vc',
-            )
-            if self.cleaned_data[field]
+            for field in ('device', 'virtual_machine', 'vdc', 'vc')
+            if self.cleaned_data.get(field)
         ]
         if len(selected_objects) > 1:
             raise forms.ValidationError(
@@ -203,30 +224,39 @@ class ZabbixHostForm(PrimaryModelForm):
                     )
                 }
             )
-        elif selected_objects:
-            self.instance.assigned_object = self.cleaned_data[selected_objects[0]]
-        else:
-            self.instance.assigned_object = None
-
-        filter = {selected_objects[0]: self.instance.assigned_object}
-        if (
-            self.Meta.model.objects.filter(**filter)
-            .exclude(pk=self.instance.pk)
-            .exists()
-        ):
+        if not selected_objects:
             raise forms.ValidationError(
-                {
-                    selected_objects[0]: _(
-                        "A Zabbix Host with this object already exists."
-                    )
-                }
+                _("A Zabbix Host must be assigned to a device, virtual chassis, VDC or virtual machine.")
             )
+
+        field = selected_objects[0]
+        assigned_object = self.cleaned_data[field]
+        self.instance.assigned_object = assigned_object
+
+        server = self.cleaned_data.get('server')
+        if server and ZabbixHost.objects.filter(
+            server=server,
+            assigned_object_type=ContentType.objects.get_for_model(assigned_object),
+            assigned_object_id=assigned_object.pk,
+        ).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError(
+                {field: _("A Zabbix Host for this object already exists on this server.")}
+            )
+
+        if server:
+            errors = {}
+            for name in ('groups', 'templates'):
+                objects = self.cleaned_data.get(name) or []
+                if any(obj.server_id != server.pk for obj in objects):
+                    errors[name] = _('All selected objects must belong to the selected Zabbix server.')
+            if errors:
+                raise forms.ValidationError(errors)
 
 
 class ZabbixHostInterfaceForm(PrimaryModelForm):
     server = DynamicModelChoiceField(
         queryset=ZabbixServer.objects.all(),
-        required=True,
+        required=False,
         selector=True,
         label=_('Zabbix Server'),
     )
@@ -247,6 +277,12 @@ class ZabbixHostInterfaceForm(PrimaryModelForm):
         required=True,
         label=_('Connection Type'),
     )
+    ip = DynamicModelChoiceField(
+        queryset=IPAddress.objects.all(),
+        required=False,
+        selector=True,
+        label=_('IP Address'),
+    )
 
     comments = CommentField()
 
@@ -255,6 +291,7 @@ class ZabbixHostInterfaceForm(PrimaryModelForm):
             'server',
             'host',
             'type',
+            'main',
             'connection',
             'ip',
             'dns',
@@ -266,9 +303,9 @@ class ZabbixHostInterfaceForm(PrimaryModelForm):
     class Meta:
         model = ZabbixHostInterface
         fields = (
-            'server',
             'host',
             'type',
+            'main',
             'connection',
             'ip',
             'dns',
@@ -278,6 +315,14 @@ class ZabbixHostInterfaceForm(PrimaryModelForm):
             'owner',
             'tags',
         )
+
+    def __init__(self, *args, **kwargs):
+        instance = kwargs.get('instance')
+        initial = kwargs.get('initial', {}).copy()
+        if instance and instance.host_id and 'server' not in initial:
+            initial['server'] = instance.host.server
+        kwargs['initial'] = initial
+        super().__init__(*args, **kwargs)
 
 
 class ZabbixHostInterfaceSNMPForm(NetBoxModelForm):
@@ -295,7 +340,12 @@ class ZabbixHostInterfaceSNMPForm(NetBoxModelForm):
         ),
         FieldSet(
             'version',
+            'bulk',
+            'max_repetitions',
             'community',
+            name=_('SNMP'),
+        ),
+        FieldSet(
             'context_name',
             'security_name',
             'security_level',
@@ -303,6 +353,7 @@ class ZabbixHostInterfaceSNMPForm(NetBoxModelForm):
             'auth_passphrase',
             'priv_protocol',
             'priv_passphrase',
+            name=_('SNMPv3'),
         ),
     )
 
@@ -311,6 +362,8 @@ class ZabbixHostInterfaceSNMPForm(NetBoxModelForm):
         fields = (
             'interface',
             'version',
+            'bulk',
+            'max_repetitions',
             'community',
             'context_name',
             'security_name',
@@ -319,26 +372,35 @@ class ZabbixHostInterfaceSNMPForm(NetBoxModelForm):
             'auth_passphrase',
             'priv_protocol',
             'priv_passphrase',
+            'tags',
         )
+        widgets = {
+            'auth_passphrase': forms.PasswordInput(render_value=True),
+            'priv_passphrase': forms.PasswordInput(render_value=True),
+        }
 
 
-class ZabbixManagedHostTemplateForm(PrimaryModelForm):
-    name = forms.CharField(max_length=255)
-    managed = forms.BooleanField()
-    groups = DynamicModelMultipleChoiceField(
-        queryset=ZabbixHostGroup.objects.all(),
-        required=False,
-        selector=True,
-        label=_('Host Groups'),
-    )
-    templates = DynamicModelMultipleChoiceField(
-        queryset=ZabbixTemplate.objects.all(),
-        required=False,
-        selector=True,
-        label=_('Templates'),
-    )
-    comments = CommentField()
+MATCH_CRITERIA_FIELDS = (
+    'regions',
+    'site_groups',
+    'sites',
+    'locations',
+    'device_types',
+    'roles',
+    'platforms',
+    'cluster_types',
+    'cluster_groups',
+    'clusters',
+    'tenant_groups',
+    'tenants',
+    'match_tags',
+)
 
+
+class MatchCriteriaFormMixin(forms.Form):
+    """
+    Matching criteria fields shared by host and interface templates.
+    """
     regions = DynamicModelMultipleChoiceField(
         queryset=Region.objects.all(),
         required=False,
@@ -393,11 +455,11 @@ class ZabbixManagedHostTemplateForm(PrimaryModelForm):
         selector=True,
         label=_('Cluster Groups'),
     )
-    cluster = DynamicModelChoiceField(
+    clusters = DynamicModelMultipleChoiceField(
         queryset=Cluster.objects.all(),
         required=False,
         selector=True,
-        label=_('Cluster'),
+        label=_('Clusters'),
     )
     tenant_groups = DynamicModelMultipleChoiceField(
         queryset=TenantGroup.objects.all(),
@@ -411,10 +473,53 @@ class ZabbixManagedHostTemplateForm(PrimaryModelForm):
         selector=True,
         label=_('Tenants'),
     )
-    tags = forms.ModelMultipleChoiceField(
+    match_tags = DynamicModelMultipleChoiceField(
         queryset=Tag.objects.all(),
         required=False,
-        widget=forms.CheckboxSelectMultiple,
+        label=_('Match Tags'),
+    )
+
+    criteria_fieldset = FieldSet(
+        *MATCH_CRITERIA_FIELDS,
+        name=_('Matching Criteria'),
+    )
+
+
+class ZabbixManagedHostTemplateForm(MatchCriteriaFormMixin, PrimaryModelForm):
+    managed = forms.BooleanField(required=False, initial=True, label=_('Enabled'))
+    server = DynamicModelChoiceField(
+        queryset=ZabbixServer.objects.all(),
+        required=True,
+        selector=True,
+        label=_('Zabbix Server'),
+    )
+    groups = DynamicModelMultipleChoiceField(
+        queryset=ZabbixHostGroup.objects.all(),
+        required=True,
+        selector=True,
+        label=_('Host Groups'),
+        query_params={'server_id': '$server'},
+    )
+    templates = DynamicModelMultipleChoiceField(
+        queryset=ZabbixTemplate.objects.all(),
+        required=False,
+        selector=True,
+        label=_('Templates'),
+        query_params={'server_id': '$server'},
+    )
+    proxy_group = DynamicModelChoiceField(
+        queryset=ZabbixProxyGroup.objects.all(),
+        required=False,
+        selector=True,
+        label=_('Zabbix Proxy Group'),
+        query_params={'server_id': '$server'},
+    )
+    proxy = DynamicModelChoiceField(
+        queryset=ZabbixProxy.objects.all(),
+        required=False,
+        selector=True,
+        label=_('Zabbix Proxy'),
+        query_params={'server_id': '$server'},
     )
     comments = CommentField()
 
@@ -422,22 +527,13 @@ class ZabbixManagedHostTemplateForm(PrimaryModelForm):
         FieldSet(
             'name',
             'managed',
+            'server',
             'description',
+            'tags',
         ),
         FieldSet('groups', 'templates', name=_('Assignment')),
-        FieldSet(
-            'regions',
-            'site_groups',
-            'sites',
-            'locations',
-            'device_types',
-            'roles',
-            'platforms',
-            'cluster_types',
-            'cluster_groups',
-            'cluster',
-            name=_('Matching Criteria'),
-        ),
+        FieldSet('proxy_group', 'proxy', name=_('Monitored By')),
+        MatchCriteriaFormMixin.criteria_fieldset,
     )
 
     class Meta:
@@ -445,9 +541,12 @@ class ZabbixManagedHostTemplateForm(PrimaryModelForm):
         fields = (
             'name',
             'managed',
+            'server',
             'description',
             'groups',
             'templates',
+            'proxy_group',
+            'proxy',
             'regions',
             'site_groups',
             'sites',
@@ -457,10 +556,130 @@ class ZabbixManagedHostTemplateForm(PrimaryModelForm):
             'platforms',
             'cluster_types',
             'cluster_groups',
-            'cluster',
+            'clusters',
             'tenant_groups',
             'tenants',
+            'match_tags',
             'comments',
             'owner',
             'tags',
         )
+
+    def clean(self):
+        super().clean()
+        server = self.cleaned_data.get('server')
+        if server:
+            errors = {}
+            for name in ('groups', 'templates'):
+                objects = self.cleaned_data.get(name) or []
+                if any(obj.server_id != server.pk for obj in objects):
+                    errors[name] = _('All selected objects must belong to the selected Zabbix server.')
+            if errors:
+                raise forms.ValidationError(errors)
+
+
+class ZabbixInterfaceTemplateForm(MatchCriteriaFormMixin, PrimaryModelForm):
+    type = forms.ChoiceField(
+        choices=ZabbixHostInterfaceTypeChoices,
+        required=True,
+        label=_('Interface Type'),
+    )
+    connection = forms.ChoiceField(
+        choices=ZabbixHostInterfaceConnectionChoices,
+        required=True,
+        initial=ZabbixHostInterfaceConnectionChoices.IP,
+        label=_('Connection Type'),
+    )
+    snmp_version = forms.ChoiceField(
+        choices=add_blank_choice(ZabbixHostInterfaceSNMPVersionChoices),
+        required=False,
+        label=_('Version'),
+    )
+    snmp_security_level = forms.ChoiceField(
+        choices=add_blank_choice(ZabbixHostInterfaceSNMPSecurityChoices),
+        required=False,
+        label=_('Security Level'),
+    )
+    snmp_auth_protocol = forms.ChoiceField(
+        choices=add_blank_choice(ZabbixHostInterfaceSNMPAuthProtocolChoices),
+        required=False,
+        label=_('Authentication Protocol'),
+    )
+    snmp_priv_protocol = forms.ChoiceField(
+        choices=add_blank_choice(ZabbixHostInterfaceSNMPPrivacyProtocolChoices),
+        required=False,
+        label=_('Privacy Protocol'),
+    )
+    comments = CommentField()
+
+    fieldsets = (
+        FieldSet(
+            'name',
+            'enabled',
+            'type',
+            'connection',
+            'port',
+            'description',
+            'tags',
+        ),
+        FieldSet(
+            'snmp_version',
+            'snmp_bulk',
+            'snmp_max_repetitions',
+            'snmp_community',
+            name=_('SNMP'),
+        ),
+        FieldSet(
+            'snmp_context_name',
+            'snmp_security_name',
+            'snmp_security_level',
+            'snmp_auth_protocol',
+            'snmp_auth_passphrase',
+            'snmp_priv_protocol',
+            'snmp_priv_passphrase',
+            name=_('SNMPv3'),
+        ),
+        MatchCriteriaFormMixin.criteria_fieldset,
+    )
+
+    class Meta:
+        model = ZabbixInterfaceTemplate
+        fields = (
+            'name',
+            'enabled',
+            'type',
+            'connection',
+            'port',
+            'description',
+            'snmp_version',
+            'snmp_bulk',
+            'snmp_max_repetitions',
+            'snmp_community',
+            'snmp_context_name',
+            'snmp_security_name',
+            'snmp_security_level',
+            'snmp_auth_protocol',
+            'snmp_auth_passphrase',
+            'snmp_priv_protocol',
+            'snmp_priv_passphrase',
+            'regions',
+            'site_groups',
+            'sites',
+            'locations',
+            'device_types',
+            'roles',
+            'platforms',
+            'cluster_types',
+            'cluster_groups',
+            'clusters',
+            'tenant_groups',
+            'tenants',
+            'match_tags',
+            'comments',
+            'owner',
+            'tags',
+        )
+        widgets = {
+            'snmp_auth_passphrase': forms.PasswordInput(render_value=True),
+            'snmp_priv_passphrase': forms.PasswordInput(render_value=True),
+        }

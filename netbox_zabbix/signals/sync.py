@@ -1,0 +1,61 @@
+"""
+Propagate deletions of hosts, host interfaces and host macros in NetBox to Zabbix.
+"""
+from django.db import transaction
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
+
+from netbox_zabbix.jobs.common import defer_deletion, is_pulling
+from netbox_zabbix.models import ZabbixHost, ZabbixHostInterface, ZabbixHostMacro, ZabbixServer
+
+__all__ = (
+    'handle_host_deleted',
+    'handle_interface_deleted',
+    'handle_macro_deleted',
+)
+
+
+def _enqueue_delete(server_id, api_name, zid):
+    if defer_deletion(server_id, api_name, zid):
+        return
+    from netbox_zabbix.jobs.sync_push import DeleteZabbixObject
+
+    DeleteZabbixObject.enqueue(server_id=server_id, api_name=api_name, zid=zid)
+
+
+def _enqueue_host_child_delete(host_id, api_name, zid):
+    def enqueue():
+        # Skip when the object was removed along with its host; deleting the host removes its interfaces and macros
+        host = ZabbixHost.objects.filter(pk=host_id, server__enabled=True).first()
+        if host is not None and host.zid is not None:
+            _enqueue_delete(host.server_id, api_name, zid)
+
+    transaction.on_commit(enqueue)
+
+
+@receiver(post_delete, sender=ZabbixHost)
+def handle_host_deleted(sender, instance, **kwargs):
+    if is_pulling() or instance.zid is None:
+        return
+    server_id, zid = instance.server_id, instance.zid
+
+    def enqueue():
+        # Skip when the host was removed because its Zabbix server was deleted
+        if ZabbixServer.objects.filter(pk=server_id, enabled=True).exists():
+            _enqueue_delete(server_id, 'host', zid)
+
+    transaction.on_commit(enqueue)
+
+
+@receiver(post_delete, sender=ZabbixHostInterface)
+def handle_interface_deleted(sender, instance, **kwargs):
+    if is_pulling() or instance.zid is None:
+        return
+    _enqueue_host_child_delete(instance.host_id, 'hostinterface', instance.zid)
+
+
+@receiver(post_delete, sender=ZabbixHostMacro)
+def handle_macro_deleted(sender, instance, **kwargs):
+    if is_pulling() or instance.zid is None:
+        return
+    _enqueue_host_child_delete(instance.host_id, 'usermacro', instance.zid)

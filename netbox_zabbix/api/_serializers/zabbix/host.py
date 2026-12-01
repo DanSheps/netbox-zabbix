@@ -1,21 +1,37 @@
+from django.contrib.contenttypes.models import ContentType
 from rest_framework import serializers
+
 from dcim.api.serializers_.devicetypes import DeviceTypeSerializer
 from dcim.api.serializers_.platforms import PlatformSerializer
 from dcim.api.serializers_.roles import DeviceRoleSerializer
 from dcim.api.serializers_.sites import (
+    LocationSerializer,
     RegionSerializer,
     SiteGroupSerializer,
     SiteSerializer,
-    LocationSerializer,
 )
+from extras.api.serializers_.tags import TagSerializer
+from ipam.api.serializers_.ip import IPAddressSerializer
+from netbox.api.fields import ChoiceField, ContentTypeField
 from netbox.api.gfk_fields import GFKSerializerField
-from netbox.api.serializers import PrimaryModelSerializer
-from netbox_zabbix.api._serializers.zabbix.template import ZabbixTemplateSerializer
+from netbox.api.serializers import NetBoxModelSerializer, PrimaryModelSerializer
+from tenancy.api.serializers_.tenants import TenantGroupSerializer, TenantSerializer
+from virtualization.api.serializers_.clusters import (
+    ClusterGroupSerializer,
+    ClusterSerializer,
+    ClusterTypeSerializer,
+)
 
 from netbox_zabbix.api._serializers.zabbix.server import (
     ZabbixProxyGroupSerializer,
     ZabbixProxySerializer,
+    ZabbixServerSerializer,
 )
+from netbox_zabbix.api._serializers.zabbix.template import ZabbixTemplateSerializer
+from netbox_zabbix.choices import *
+from netbox_zabbix.constants import ZABBIX_ASSIGNMENT_MODELS
+from netbox_zabbix.api._serializers.zabbix.automation import ZabbixInterfaceTemplateSerializer
+from netbox_zabbix.models.zabbix.automation import ZabbixHostTemplate
 from netbox_zabbix.models.zabbix.host import *
 
 
@@ -24,107 +40,53 @@ __all__ = (
     'ZabbixHostSerializer',
     'ZabbixHostInterfaceSerializer',
     'ZabbixHostInterfaceSNMPSerializer',
-)
-
-from tenancy.api.serializers_.tenants import TenantGroupSerializer, TenantSerializer
-
-from virtualization.api.serializers_.clusters import (
-    ClusterTypeSerializer,
-    ClusterGroupSerializer,
-    ClusterSerializer,
+    'ZabbixHostTemplateSerializer',
 )
 
 
 class ZabbixHostGroupSerializer(PrimaryModelSerializer):
+    server = ZabbixServerSerializer(nested=True)
+
     class Meta:
         model = ZabbixHostGroup
         fields = (
             'id',
             'url',
             'display',
+            'server',
+            'zid',
             'name',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'custom_fields',
+            'created',
+            'last_updated',
         )
+        brief_fields = ('id', 'url', 'display', 'name')
 
 
-class ZabbixHostSerializer(PrimaryModelSerializer):
-    groups = ZabbixHostGroupSerializer(many=True, nested=True)
-    proxy = ZabbixProxySerializer(nested=True)
-    proxy_group = ZabbixProxyGroupSerializer(nested=True)
-    assigned_object = GFKSerializerField(read_only=True)
+class ZabbixHostTemplateSerializer(PrimaryModelSerializer):
+    server = ZabbixServerSerializer(nested=True)
+    templates = ZabbixTemplateSerializer(many=True, nested=True, required=False)
+    groups = ZabbixHostGroupSerializer(many=True, nested=True, required=False)
+    proxy = ZabbixProxySerializer(nested=True, required=False, allow_null=True)
+    proxy_group = ZabbixProxyGroupSerializer(nested=True, required=False, allow_null=True)
 
-    class Meta:
-        model = ZabbixHost
-        fields = (
-            'id',
-            'url',
-            'display',
-            'groups',
-            'proxy',
-            'proxy_group',
-            'assigned_object_type',
-            'assigned_object_id',
-            'assigned_object',
-        )
-
-
-class ZabbixHostInterfaceSerializer(PrimaryModelSerializer):
-    host = ZabbixHostSerializer(nested=True)
-
-    class Meta:
-        model = ZabbixHostInterface
-        fields = (
-            'id',
-            'url',
-            'display',
-            'host',
-            'type',
-            'connection',
-            'ip',
-            'dns',
-            'port',
-        )
-
-
-class ZabbixHostInterfaceSNMPSerializer(PrimaryModelSerializer):
-    interface = ZabbixHostInterfaceSerializer(nested=True)
-
-    class Meta:
-        model = ZabbixHostInterfaceSNMP
-        fields = (
-            'id',
-            'url',
-            'display',
-            'interface',
-            'version',
-            'community',
-            'context_name',
-            'security_name',
-            'security_level',
-            'auth_protocol',
-            'auth_passphrase' 'priv_protocol',
-            'priv_passphrase',
-        )
-
-
-class ZabbixManagedHostTemplate(PrimaryModelSerializer):
-    name = serializers.CharField(max_length=255)
-    managed = serializers.BooleanField(default=True)
-
-    templates = ZabbixTemplateSerializer(many=True, nested=True)
-    groups = ZabbixHostGroupSerializer(nested=True)
-
-    regions = RegionSerializer(many=True, nested=True)
-    site_groups = SiteGroupSerializer(many=True, nested=True)
-    sites = SiteSerializer(many=True, nested=True)
-    locations = LocationSerializer(many=True, nested=True)
-    device_types = DeviceTypeSerializer(many=True, nested=True)
-    roles = DeviceRoleSerializer(many=True, nested=True)
-    platforms = PlatformSerializer(many=True, nested=True)
-    cluster_types = ClusterTypeSerializer(many=True, nested=True)
-    cluster_groups = ClusterGroupSerializer(many=True, nested=True)
-    clusters = ClusterSerializer(many=True, nested=True)
-    tenant_groups = TenantGroupSerializer(many=True, nested=True)
-    tenants = TenantSerializer(many=True, nested=True)
+    regions = RegionSerializer(many=True, nested=True, required=False)
+    site_groups = SiteGroupSerializer(many=True, nested=True, required=False)
+    sites = SiteSerializer(many=True, nested=True, required=False)
+    locations = LocationSerializer(many=True, nested=True, required=False)
+    device_types = DeviceTypeSerializer(many=True, nested=True, required=False)
+    roles = DeviceRoleSerializer(many=True, nested=True, required=False)
+    platforms = PlatformSerializer(many=True, nested=True, required=False)
+    cluster_types = ClusterTypeSerializer(many=True, nested=True, required=False)
+    cluster_groups = ClusterGroupSerializer(many=True, nested=True, required=False)
+    clusters = ClusterSerializer(many=True, nested=True, required=False)
+    tenant_groups = TenantGroupSerializer(many=True, nested=True, required=False)
+    tenants = TenantSerializer(many=True, nested=True, required=False)
+    match_tags = TagSerializer(many=True, nested=True, required=False)
 
     class Meta:
         model = ZabbixHostTemplate
@@ -133,9 +95,12 @@ class ZabbixManagedHostTemplate(PrimaryModelSerializer):
             'url',
             'display',
             'name',
-            'auto_enroll',
+            'managed',
+            'server',
             'templates',
             'groups',
+            'proxy',
+            'proxy_group',
             'regions',
             'site_groups',
             'sites',
@@ -148,4 +113,137 @@ class ZabbixManagedHostTemplate(PrimaryModelSerializer):
             'clusters',
             'tenant_groups',
             'tenants',
+            'match_tags',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'custom_fields',
+            'created',
+            'last_updated',
         )
+        brief_fields = ('id', 'url', 'display', 'name')
+
+
+class ZabbixHostSerializer(PrimaryModelSerializer):
+    server = ZabbixServerSerializer(nested=True)
+    status = ChoiceField(choices=ZabbixHostStatusChoices, required=False)
+    groups = ZabbixHostGroupSerializer(many=True, nested=True)
+    templates = ZabbixTemplateSerializer(many=True, nested=True, required=False)
+    proxy = ZabbixProxySerializer(nested=True, required=False, allow_null=True)
+    proxy_group = ZabbixProxyGroupSerializer(nested=True, required=False, allow_null=True)
+    assigned_object_type = ContentTypeField(
+        queryset=ContentType.objects.filter(ZABBIX_ASSIGNMENT_MODELS),
+        required=False,
+        allow_null=True,
+    )
+    assigned_object = GFKSerializerField(read_only=True)
+    host_template = ZabbixHostTemplateSerializer(nested=True, read_only=True)
+    has_pending_changes = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = ZabbixHost
+        fields = (
+            'id',
+            'url',
+            'display',
+            'server',
+            'zid',
+            'status',
+            'groups',
+            'templates',
+            'proxy',
+            'proxy_group',
+            'assigned_object_type',
+            'assigned_object_id',
+            'assigned_object',
+            'host_template',
+            'last_synced',
+            'has_pending_changes',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'custom_fields',
+            'created',
+            'last_updated',
+        )
+        brief_fields = ('id', 'url', 'display', 'zid')
+        read_only_fields = ('zid', 'last_synced')
+
+
+class ZabbixHostInterfaceSerializer(PrimaryModelSerializer):
+    host = ZabbixHostSerializer(nested=True)
+    type = ChoiceField(choices=ZabbixHostInterfaceTypeChoices)
+    connection = ChoiceField(choices=ZabbixHostInterfaceConnectionChoices)
+    ip = IPAddressSerializer(nested=True, required=False, allow_null=True)
+    interface_template = ZabbixInterfaceTemplateSerializer(nested=True, read_only=True)
+
+    class Meta:
+        model = ZabbixHostInterface
+        fields = (
+            'id',
+            'url',
+            'display',
+            'host',
+            'zid',
+            'type',
+            'main',
+            'connection',
+            'ip',
+            'dns',
+            'port',
+            'interface_template',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'custom_fields',
+            'created',
+            'last_updated',
+        )
+        brief_fields = ('id', 'url', 'display', 'zid', 'type')
+        read_only_fields = ('zid',)
+
+
+class ZabbixHostInterfaceSNMPSerializer(NetBoxModelSerializer):
+    interface = ZabbixHostInterfaceSerializer(nested=True)
+    version = ChoiceField(choices=ZabbixHostInterfaceSNMPVersionChoices)
+    security_level = ChoiceField(
+        choices=ZabbixHostInterfaceSNMPSecurityChoices, required=False, allow_blank=True
+    )
+    auth_protocol = ChoiceField(
+        choices=ZabbixHostInterfaceSNMPAuthProtocolChoices, required=False, allow_blank=True
+    )
+    priv_protocol = ChoiceField(
+        choices=ZabbixHostInterfaceSNMPPrivacyProtocolChoices, required=False, allow_blank=True
+    )
+
+    class Meta:
+        model = ZabbixHostInterfaceSNMP
+        fields = (
+            'id',
+            'url',
+            'display',
+            'interface',
+            'version',
+            'bulk',
+            'max_repetitions',
+            'community',
+            'context_name',
+            'security_name',
+            'security_level',
+            'auth_protocol',
+            'auth_passphrase',
+            'priv_protocol',
+            'priv_passphrase',
+            'tags',
+            'custom_fields',
+            'created',
+            'last_updated',
+        )
+        brief_fields = ('id', 'url', 'display', 'version')
+        extra_kwargs = {
+            'auth_passphrase': {'write_only': True},
+            'priv_passphrase': {'write_only': True},
+        }

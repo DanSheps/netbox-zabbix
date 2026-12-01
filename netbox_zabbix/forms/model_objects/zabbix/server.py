@@ -1,3 +1,4 @@
+from django import forms
 from django.utils.translation import gettext as _
 
 from netbox.forms import PrimaryModelForm
@@ -42,6 +43,9 @@ class ZabbixServerForm(PrimaryModelForm):
             'owner',
             'tags',
         )
+        widgets = {
+            'api_token': forms.PasswordInput(render_value=True),
+        }
 
 
 class ZabbixProxyGroupForm(PrimaryModelForm):
@@ -85,6 +89,7 @@ class ZabbixProxyForm(PrimaryModelForm):
         required=False,
         selector=True,
         label=_('Proxy Group'),
+        query_params={'server_id': '$server'},
     )
 
     comments = CommentField()

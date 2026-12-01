@@ -6,7 +6,10 @@ __all__ = (
     'ZabbixTemplateTable',
     'ZabbixHostGroupTable',
     'ZabbixHostInterfaceTable',
+    'ZabbixHostMacroTable',
+    'ZabbixRuleTable',
     'ZabbixManagedHostTemplateTable',
+    'ZabbixInterfaceTemplateTable',
     'ZabbixProxyTable',
     'ZabbixProxyGroupTable',
 )

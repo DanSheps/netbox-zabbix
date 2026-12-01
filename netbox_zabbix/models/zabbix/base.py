@@ -1,9 +1,10 @@
 from django.db import models
+from django.db.models import Q
 from django.utils.translation import gettext as _
 
 
 class ZabbixID(models.Model):
-    zid = models.PositiveIntegerField(
+    zid = models.PositiveBigIntegerField(
         verbose_name=_('Zabbix Object ID'),
         help_text=_('The unique identifier for this object in Zabbix.'),
         null=True,
@@ -21,8 +22,26 @@ class ZabbixID(models.Model):
         )
 
     @classmethod
-    def get_additional_filter_query_params(cls, server, entry):
+    def get_server_filter(cls, server):
+        """
+        Return the queryset filter which scopes this model to a single Zabbix server.
+        """
         return {'server': server}
+
+    @classmethod
+    def get_additional_filter_query_params(cls, server, entry):
+        return cls.get_server_filter(server)
+
+    @classmethod
+    def get_name_filter(cls, entry):
+        """
+        Return a Q object matching an existing NetBox object to a Zabbix API entry by name, or None if the entry
+        cannot be matched by name.
+        """
+        name = entry.get(cls.get_name_field_name())
+        if not name:
+            return None
+        return Q(name=name)
 
     @classmethod
     def get_model_name(cls):

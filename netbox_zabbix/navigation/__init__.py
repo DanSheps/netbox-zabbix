@@ -16,6 +16,15 @@ navs = (
             ZabbixHostGroup,
             ZabbixHost,
             ZabbixHostInterface,
+            ZabbixHostMacro,
+        ),
+    ),
+    (
+        'Automation',
+        (
+            ZabbixHostTemplate,
+            ZabbixInterfaceTemplate,
+            ZabbixRule,
         ),
     ),
 )

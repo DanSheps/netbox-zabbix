@@ -36,6 +36,11 @@ class ZabbixTemplateFilterSet(PrimaryModelFilterSet):
         to_field_name="name",
         label=_('Host Template (ID)'),
     )
+    rule_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='rules',
+        queryset=ZabbixRule.objects.all(),
+        label=_('Rule (ID)'),
+    )
 
     class Meta:
         model = ZabbixTemplate
