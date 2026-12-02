@@ -1,14 +1,6 @@
+from django.db.models import Count
 from django.utils.translation import gettext as _
 
-from dcim.models import (
-    Region,
-    SiteGroup,
-    Site,
-    Location,
-    DeviceType,
-    Platform,
-    DeviceRole,
-)
 from netbox.views.generic import (
     ObjectView,
     ObjectEditView,
@@ -29,7 +21,6 @@ from netbox.ui.panels import (
     ObjectsTablePanel,
     OrganizationalObjectPanel,
     Panel,
-    RelatedObjectsPanel,
     TemplatePanel,
 )
 from extras.ui.panels import CustomFieldsPanel, ImageAttachmentsPanel, TagsPanel
@@ -39,7 +30,6 @@ from utilities.permissions import get_permission_for_model
 from utilities.views import (
     register_model_view,
     ViewTab,
-    GetRelatedModelsMixin,
     get_viewname,
 )
 
@@ -53,6 +43,7 @@ from netbox_zabbix.models import (
     ZabbixHostInterface,
     ZabbixHostTemplate,
     ZabbixHostInterfaceSNMP,
+    ZabbixInterfaceTemplate,
 )
 from netbox_zabbix import filtersets, forms, tables
 from netbox_zabbix.ui import (
@@ -61,6 +52,9 @@ from netbox_zabbix.ui import (
     ZabbixHostInterfacePanel,
     ZabbixManagedHostTemplatePanel,
     ZabbixHostSNMPInterfacePanel,
+    ZabbixInterfaceTemplatePanel,
+    ZabbixInterfaceTemplateSNMPPanel,
+    ZabbixMatchCriteriaPanel,
 )
 
 __all__ = (
@@ -73,8 +67,6 @@ __all__ = (
     "ZabbixHostGroupBulkDeleteView",
     "ZabbixHostGroupBulkRenameView",
 )
-
-from virtualization.models import ClusterType, ClusterGroup, Cluster
 
 
 @register_model_view(ZabbixHostGroup, name="list", path="", detail=False)
@@ -235,7 +227,6 @@ class ZabbixHostBulkDeleteView(BulkDeleteView):
 
 @register_model_view(ZabbixHostInterface, name="list", path="", detail=False)
 class ZabbixHostInterfaceListView(ObjectListView):
-    actions = ObjectListView.actions + (SyncObject,)
     queryset = ZabbixHostInterface.objects.all()
 
     filterset = filtersets.ZabbixHostInterfaceFilterSet
@@ -308,21 +299,22 @@ class ZabbixHostInterfaceSNMPEditView(ObjectEditView):
 @register_model_view(ZabbixHostTemplate, name="list", path="", detail=False)
 class ZabbixManagedHostTemplateListView(ObjectListView):
     actions = ObjectListView.actions + (SyncObject,)
-    queryset = ZabbixHostTemplate.objects.all()
+    queryset = ZabbixHostTemplate.objects.annotate(host_count=Count('hosts', distinct=True))
 
-    filterset = None
+    filterset = filtersets.ZabbixHostTemplateFilterSet
     filterset_form = None
     table = tables.ZabbixManagedHostTemplateTable
     action_buttons = ("add",)
 
 
 @register_model_view(ZabbixHostTemplate)
-class ZabbixManagedHostTemplateView(GetRelatedModelsMixin, ObjectView):
+class ZabbixManagedHostTemplateView(ObjectView):
     queryset = ZabbixHostTemplate.objects.all()
     template_name = 'generic/object.html'
     layout = layout.SimpleLayout(
         left_panels=[
             ZabbixManagedHostTemplatePanel(),
+            ZabbixMatchCriteriaPanel(title=_('Matching Criteria')),
             CustomFieldsPanel(),
             TagsPanel(),
             CommentsPanel(),
@@ -338,80 +330,13 @@ class ZabbixManagedHostTemplateView(GetRelatedModelsMixin, ObjectView):
                 filters={'host_template_id': lambda ctx: ctx['object'].pk},
                 include_columns=['name', 'description'],
             ),
-            RelatedObjectsPanel(),
+            ObjectsTablePanel(
+                'netbox_zabbix.ZabbixHost',
+                filters={'host_template_id': lambda ctx: ctx['object'].pk},
+                title=_('Created Hosts'),
+            ),
         ],
     )
-
-    def get_extra_context(self, request, instance):
-        return {
-            'related_models': self.get_related_models(
-                request,
-                instance,
-                omit=(),
-                extra=(
-                    (
-                        Region.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        SiteGroup.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        Site.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        Location.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        DeviceType.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        DeviceRole.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        Platform.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        ClusterType.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        ClusterGroup.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                    (
-                        Cluster.objects.restrict(request.user, 'view').filter(
-                            host_templates__in=[instance]
-                        ),
-                        'host_template_id',
-                    ),
-                ),
-            ),
-        }
 
 
 @register_model_view(ZabbixHostTemplate, name="add", detail=False)
@@ -424,3 +349,63 @@ class ZabbixManagedHostTemplateEditView(ObjectEditView):
 @register_model_view(ZabbixHostTemplate, name="delete")
 class ZabbixManagedHostTemplateDeleteView(ObjectDeleteView):
     queryset = ZabbixHostTemplate.objects.all()
+
+
+@register_model_view(ZabbixHostTemplate, 'bulk_delete', path='delete', detail=False)
+class ZabbixManagedHostTemplateBulkDeleteView(BulkDeleteView):
+    queryset = ZabbixHostTemplate.objects.all()
+    filterset = filtersets.ZabbixHostTemplateFilterSet
+    table = tables.ZabbixManagedHostTemplateTable
+
+
+@register_model_view(ZabbixInterfaceTemplate, name="list", path="", detail=False)
+class ZabbixInterfaceTemplateListView(ObjectListView):
+    actions = ObjectListView.actions + (SyncObject,)
+    queryset = ZabbixInterfaceTemplate.objects.annotate(interface_count=Count('interfaces', distinct=True))
+
+    filterset = filtersets.ZabbixInterfaceTemplateFilterSet
+    filterset_form = None
+    table = tables.ZabbixInterfaceTemplateTable
+    action_buttons = ("add",)
+
+
+@register_model_view(ZabbixInterfaceTemplate)
+class ZabbixInterfaceTemplateView(ObjectView):
+    queryset = ZabbixInterfaceTemplate.objects.all()
+    template_name = 'generic/object.html'
+    layout = layout.SimpleLayout(
+        left_panels=[
+            ZabbixInterfaceTemplatePanel(),
+            ZabbixInterfaceTemplateSNMPPanel(title=_('SNMP')),
+            CustomFieldsPanel(),
+            TagsPanel(),
+            CommentsPanel(),
+        ],
+        right_panels=[
+            ZabbixMatchCriteriaPanel(title=_('Matching Criteria')),
+            ObjectsTablePanel(
+                'netbox_zabbix.ZabbixHostInterface',
+                filters={'interface_template_id': lambda ctx: ctx['object'].pk},
+                title=_('Created Interfaces'),
+            ),
+        ],
+    )
+
+
+@register_model_view(ZabbixInterfaceTemplate, name="add", detail=False)
+@register_model_view(ZabbixInterfaceTemplate, name="edit")
+class ZabbixInterfaceTemplateEditView(ObjectEditView):
+    queryset = ZabbixInterfaceTemplate.objects.all()
+    form = forms.ZabbixInterfaceTemplateForm
+
+
+@register_model_view(ZabbixInterfaceTemplate, name="delete")
+class ZabbixInterfaceTemplateDeleteView(ObjectDeleteView):
+    queryset = ZabbixInterfaceTemplate.objects.all()
+
+
+@register_model_view(ZabbixInterfaceTemplate, 'bulk_delete', path='delete', detail=False)
+class ZabbixInterfaceTemplateBulkDeleteView(BulkDeleteView):
+    queryset = ZabbixInterfaceTemplate.objects.all()
+    filterset = filtersets.ZabbixInterfaceTemplateFilterSet
+    table = tables.ZabbixInterfaceTemplateTable

@@ -8,7 +8,7 @@ __all__ = ('ZabbixIDMixin', 'ZabbixMixin')
 class ZabbixIDMixin:
     zid = tables.Column(
         linkify=True,
-        verbose_name=_('Host'),
+        verbose_name=_('Zabbix ID'),
     )
 
 

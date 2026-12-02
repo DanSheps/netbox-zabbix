@@ -50,7 +50,7 @@ class ZabbixProxyGroupFilterSet(PrimaryModelFilterSet):
     )
 
     class Meta:
-        model = ZabbixHost
+        model = ZabbixProxyGroup
         fields = [
             'id',
             'q',

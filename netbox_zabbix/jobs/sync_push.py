@@ -1,394 +1,362 @@
 """
-Jobs for pushing NetBox Device and Virtual Machine changes to Zabbix.
+Jobs which push hosts defined in NetBox to Zabbix.
 
-This module implements push-sync operations that update Zabbix based on
-changes made in NetBox.
+The ZabbixHost, ZabbixHostInterface, ZabbixHostInterfaceSNMP and ZabbixHostMacro models are the source of truth for the
+push: any host modified in NetBox since it was last synchronized (see ZabbixHost.pending_changes_q) is created or updated
+in Zabbix.
 """
 import logging
-from datetime import datetime
-from typing import Any
+from collections import defaultdict
 
-from django.contrib.contenttypes.models import ContentType
-from zabbix_utils import ZabbixAPI
+from django.utils import timezone
 
-from dcim.models import Device
-from netbox.config import get_config
-from netbox.context_managers import event_tracking
-from netbox.jobs import JobRunner, system_job
-from netbox_zabbix.models import ZabbixHost
-from virtualization.models import VirtualMachine
+from netbox.jobs import JobRunner
+
+from netbox_zabbix.choices.zabbix import (
+    ZabbixHostInterfaceConnectionChoices,
+    ZabbixHostInterfaceSNMPAuthProtocolChoices,
+    ZabbixHostInterfaceSNMPPrivacyProtocolChoices,
+    ZabbixHostInterfaceSNMPSecurityChoices,
+    ZabbixHostInterfaceSNMPVersionChoices,
+    ZabbixHostInterfaceTypeChoices,
+    ZabbixHostMacroTypeChoices,
+    ZabbixHostStatusChoices,
+)
+from netbox_zabbix.jobs.common import get_zabbix_api, pop_deferred_deletions
+from netbox_zabbix.jobs.mixins import JobInstanceMixin
+from netbox_zabbix.models import (
+    ZabbixHost,
+    ZabbixHostInterface,
+    ZabbixHostInterfaceSNMP,
+    ZabbixHostMacro,
+    ZabbixServer,
+)
 
 __all__ = (
-    'SystemSyncNetBoxDeviceToZabbix',
-    'SystemSyncNetBoxVirtualMachineToZabbix',
+    'DeleteZabbixObject',
+    'ManualPushZabbixHosts',
+    'PushZabbixHostsMixin',
+    'delete_zabbix_object',
 )
 
 logger = logging.getLogger('netbox.plugins.netbox_zabbix')
 
+DEFAULT_PORTS = {
+    ZabbixHostInterfaceTypeChoices.AGENT: '10050',
+    ZabbixHostInterfaceTypeChoices.SNMP: '161',
+    ZabbixHostInterfaceTypeChoices.IPMI: '623',
+    ZabbixHostInterfaceTypeChoices.JMX: '12345',
+}
 
-class PushSyncMixin:
-    """Mixin for pushing NetBox changes to Zabbix."""
+DEFAULT_SNMP_DETAILS = {
+    'version': '2',
+    'bulk': '1',
+    'community': '{$SNMP_COMMUNITY}',
+}
+
+# Parameter of the Zabbix API get method which selects objects by ID, keyed by API name
+DELETE_ID_PARAMETERS = {
+    'host': 'hostids',
+    'hostinterface': 'interfaceids',
+    'usermacro': 'hostmacroids',
+}
+
+
+def delete_zabbix_object(server, api_name, zid, log=logger):
+    """
+    Delete an object from Zabbix (if it still exists).
+    """
+    if api_name not in DELETE_ID_PARAMETERS:
+        raise ValueError(f'Unsupported Zabbix object type: {api_name}')
+    endpoint = getattr(get_zabbix_api(server), api_name)
+    if not endpoint.get(**{DELETE_ID_PARAMETERS[api_name]: [str(zid)], 'output': 'extend'}):
+        log.info(f'{api_name} {zid} no longer exists on Zabbix server {server}')
+        return
+    endpoint.delete(str(zid))
+    log.info(f'Deleted {api_name} {zid} from Zabbix server {server}')
+
+
+class PushZabbixHostsMixin:
 
     @property
     def log(self):
-        """Get logger instance - use instance logger if available (from JobRunner), else module logger."""
         return getattr(self, 'logger', logger)
 
-    def _create_zabbix_api(self, server):
+    def get_pending_hosts(self, servers=None, force=None):
         """
-        Create a ZabbixAPI connection for a specific Zabbix server.
-
-        Args:
-            server: ZabbixServer instance
-
-        Returns:
-            ZabbixAPI: Initialized ZabbixAPI connection, or None if failed
+        Return hosts to push, grouped by server. If `force` is a ZabbixHost, only that host is pushed, regardless of
+        whether it has pending changes.
         """
-        try:
-            zabbix = ZabbixAPI(
-                url=server.api_url,
-                token=server.api_token,
-                validate_certs=server.validate_certificates,
-            )
-            return zabbix
-        except Exception as e:
-            self.log.error(f'Failed to create ZabbixAPI connection for server {server.name}: {e}')
-            return None
+        if force is not None:
+            queryset = ZabbixHost.objects.filter(pk=force.pk)
+        else:
+            queryset = ZabbixHost.objects.filter(ZabbixHost.pending_changes_q()).distinct()
+            if servers is not None:
+                queryset = queryset.filter(server__in=servers)
 
+        grouped = defaultdict(list)
+        for host in queryset.select_related('server', 'proxy', 'proxy_group'):
+            grouped[host.server].append(host)
+        return grouped
 
-    def _get_interface_info(self, obj):
+    def apply_deletions(self):
         """
-        Extract interface information from a NetBox object.
-
-        Args:
-            obj: Device or VirtualMachine instance
-
-        Returns:
-            dict: Interface information (IP, SNMP data, etc.)
+        Apply deletions collected by a deferred_deletions() block, so that they are not pulled back from Zabbix.
         """
-        interface_data = {}
+        for server_id, api_name, zid in pop_deferred_deletions():
+            server = ZabbixServer.objects.filter(pk=server_id, enabled=True).first()
+            if server is None:
+                continue
+            try:
+                delete_zabbix_object(server, api_name, zid, self.log)
+            except Exception as e:
+                self.log.error(f'Failed to delete {api_name} {zid} from Zabbix server {server}: {e}')
 
-        try:
-            # Get primary IP if available
-            if hasattr(obj, 'primary_ip4'):
-                primary_ip = obj.primary_ip4
-                if primary_ip:
-                    interface_data['ip'] = str(primary_ip.address.ip)
-
-            # Get SNMP community if available (can be custom field or attribute)
-            snmp_data = {}
-            if hasattr(obj, 'custom_fields') and obj.custom_fields:
-                if 'snmp_community' in obj.custom_fields:
-                    snmp_data['community'] = obj.custom_fields['snmp_community']
-                if 'snmp_version' in obj.custom_fields:
-                    snmp_data['version'] = obj.custom_fields['snmp_version']
-
-            if snmp_data:
-                interface_data['snmp'] = snmp_data
-        except Exception as e:
-            self.log.warning(f'Error extracting interface info: {e}')
-
-        return interface_data
-
-    def push_device_to_zabbix(self, zabbix_host: ZabbixHost) -> bool:
+    def push_hosts(self, servers=None, hosts=None):
         """
-        Push NetBox Device changes to Zabbix Host using ZabbixAPI.
-
-        Args:
-            zabbix_host: Associated ZabbixHost instance
-
-        Returns:
-            bool: True if successful, False otherwise
+        Push hosts with pending changes. `hosts` optionally limits the push to the given hosts (pending or not).
         """
-        try:
-            # Get the assigned device
-            device = zabbix_host.assigned_object
-            if not device or not isinstance(device, Device):
-                self.log.error(f'ZabbixHost {zabbix_host.pk} has no assigned Device')
-                return False
+        self.apply_deletions()
+        instance = self.get_instance() if hasattr(self, 'get_instance') else None
+        if isinstance(instance, ZabbixServer):
+            servers = [instance]
+        force = instance if isinstance(instance, ZabbixHost) else None
 
-            server = zabbix_host.server
+        if hosts is not None:
+            grouped = defaultdict(list)
+            for host in ZabbixHost.objects.filter(pk__in=[h.pk for h in hosts]).select_related(
+                'server', 'proxy', 'proxy_group'
+            ):
+                grouped[host.server].append(host)
+        else:
+            grouped = self.get_pending_hosts(servers, force)
+
+        for server, hosts in grouped.items():
             if not server.enabled:
-                self.log.warning(f'Server {server.name} is disabled, skipping sync')
-                return False
-
-            # Create ZabbixAPI connection with server-specific credentials
-            zabbix = self._create_zabbix_api(server)
-            if not zabbix:
-                return False
-
-            # Get interface information
-            interface_info = self._get_interface_info(device)
-            ip = interface_info.get('ip')
-            snmp = interface_info.get('snmp', {})
-
-            # Get existing host to verify it exists
+                self.log.info(f'Skipping disabled Zabbix server {server}')
+                continue
             try:
-                host_result = zabbix.host.get(hostids=[int(zabbix_host.zid)])  # type: ignore
-                if not host_result:
-                    self.log.error(f'Host {device.name} not found in Zabbix with ID {zabbix_host.zid}')
-                    return False
+                api = get_zabbix_api(server)
             except Exception as e:
-                self.log.error(f'Error retrieving host {device.name}: {e}')
-                return False
+                self.log.error(f'Failed to connect to Zabbix server {server}: {e}')
+                continue
+            for host in hosts:
+                try:
+                    self.push_host(api, host)
+                except Exception as e:
+                    self.log.error(f'Failed to push {host} to Zabbix server {server}: {e}')
 
-            # Get current interface info
-            try:
-                interface_result = zabbix.hostinterface.get(hostids=[int(zabbix_host.zid)])  # type: ignore
-                current_interface = interface_result[0] if interface_result else {}
-            except Exception as e:
-                self.log.error(f'Error retrieving interface for {device.name}: {e}')
-                return False
+    #
+    # Payloads
+    #
 
-            # Prepare host update data
-            update_data: dict[str, Any] = {
-                'hostid': str(zabbix_host.zid),
-                'name': device.name,
-            }
+    @staticmethod
+    def build_host(host):
+        assigned_object = host.assigned_object
+        description = host.description or ''
+        if host.comments and description and host.comments.startswith(description):
+            # Descriptions longer than NetBox allows are stored in full in the comments when pulled
+            description = host.comments
 
-            # Add templates if any
-            templates = list(zabbix_host.templates.all())
-            if templates:
-                update_data['templates'] = [{'templateid': str(t.zid)} for t in templates]
+        groups = [{'groupid': str(group.zid)} for group in host.groups.filter(zid__isnull=False)]
+        if not groups:
+            raise ValueError('at least one host group linked to Zabbix is required')
 
-            # Add groups if any
-            groups = list(zabbix_host.groups.all())
-            if groups:
-                update_data['groups'] = [{'groupid': str(g.zid)} for g in groups]
+        data = {
+            'host': assigned_object.name,
+            'status': ZabbixHostStatusChoices.to_zabbix(host.status) or '0',
+            'description': description,
+            'groups': groups,
+            'templates': [{'templateid': str(template.zid)} for template in host.templates.filter(zid__isnull=False)],
+        }
+        if host.proxy and host.proxy.zid:
+            data.update({'monitored_by': '1', 'proxyid': str(host.proxy.zid)})
+        elif host.proxy_group and host.proxy_group.zid:
+            data.update({'monitored_by': '2', 'proxy_groupid': str(host.proxy_group.zid)})
+        else:
+            data['monitored_by'] = '0'
+        return data
 
-            # Update host basic info
-            try:
-                zabbix.host.update(**update_data)  # type: ignore
-            except Exception as e:
-                self.log.error(f'Error updating host {device.name}: {e}')
-                return False
+    @classmethod
+    def build_interface(cls, interface):
+        data = {
+            'type': ZabbixHostInterfaceTypeChoices.to_zabbix(interface.type),
+            'main': '1' if interface.main else '0',
+            'useip': '1' if interface.connection == ZabbixHostInterfaceConnectionChoices.IP else '0',
+            'ip': str(interface.ip.address.ip) if interface.ip else '',
+            'dns': interface.dns or '',
+            'port': interface.port or DEFAULT_PORTS.get(interface.type, ''),
+        }
+        if interface.type == ZabbixHostInterfaceTypeChoices.SNMP:
+            data['details'] = cls.build_snmp_details(interface)
+        return data
 
-            # Update interface if needed
-            if ip and current_interface:
-                interface_id = current_interface.get('interfaceid')
-                current_ip = current_interface.get('ip')
-                current_snmp_version = current_interface.get('details', {}).get('version')
+    @staticmethod
+    def build_macro(macro):
+        description = macro.description or ''
+        if macro.comments and description and macro.comments.startswith(description):
+            description = macro.comments
+        data = {
+            'macro': macro.macro,
+            'type': ZabbixHostMacroTypeChoices.to_zabbix(macro.type) or '0',
+            'description': description,
+        }
+        # Zabbix does not return the values of secret macros; leave them unchanged unless a value is set in NetBox
+        if macro.value or macro.type != ZabbixHostMacroTypeChoices.SECRET:
+            data['value'] = macro.value or ''
+        return data
 
-                if current_ip != ip or (snmp and current_snmp_version != snmp.get('version')):
-                    self.log.info(f'Interface mismatch detected for {device.name}. Current IP: {current_ip}, Desired IP: {ip}')
-
-                    interface_update = {
-                        'interfaceid': interface_id,
-                    }
-
-                    if current_ip != ip:
-                        interface_update['ip'] = ip
-
-                    if snmp:
-                        if 'details' not in interface_update:
-                            interface_update['details'] = {}
-                        for key, value in snmp.items():
-                            interface_update['details'][key] = value
-
-                    try:
-                        zabbix.hostinterface.update(**interface_update)  # type: ignore
-                        self.log.info(f'Updated interface for {device.name}')
-                    except Exception as e:
-                        self.log.warning(f'Error updating interface for {device.name}: {e}')
-                        # Don't fail completely, host update succeeded
-
-            self.log.info(f'Successfully pushed {device.name} to Zabbix')
-            zabbix_host.last_synced = datetime.now()
-            zabbix_host.save(update_fields=['last_synced'])
-            return True
-
-        except Exception as e:
-            self.log.error(f'Error pushing device to Zabbix: {e}', exc_info=True)
-            return False
-
-    def push_virtual_machine_to_zabbix(self, zabbix_host: ZabbixHost) -> bool:
-        """
-        Push NetBox Virtual Machine changes to Zabbix Host using ZabbixAPI.
-
-        Args:
-            zabbix_host: Associated ZabbixHost instance
-
-        Returns:
-            bool: True if successful, False otherwise
-        """
+    @staticmethod
+    def build_snmp_details(interface):
         try:
-            # Get the assigned VM
-            vm = zabbix_host.assigned_object
-            if not vm or not isinstance(vm, VirtualMachine):
-                self.log.error(f'ZabbixHost {zabbix_host.pk} has no assigned VirtualMachine')
-                return False
+            snmp = interface.snmp
+        except ZabbixHostInterfaceSNMP.DoesNotExist:
+            return dict(DEFAULT_SNMP_DETAILS)
 
-            server = zabbix_host.server
-            if not server.enabled:
-                self.log.warning(f'Server {server.name} is disabled, skipping sync')
-                return False
+        details = {
+            'version': ZabbixHostInterfaceSNMPVersionChoices.to_zabbix(snmp.version),
+            'bulk': '1' if snmp.bulk else '0',
+            'max_repetitions': str(snmp.max_repetitions),
+        }
+        if snmp.version != ZabbixHostInterfaceSNMPVersionChoices.V3:
+            details['community'] = snmp.community or DEFAULT_SNMP_DETAILS['community']
+            return details
 
-            # Create ZabbixAPI connection with server-specific credentials
-            zabbix = self._create_zabbix_api(server)
-            if not zabbix:
-                return False
+        level = snmp.security_level or ZabbixHostInterfaceSNMPSecurityChoices.NANP
+        details.update({
+            'securityname': snmp.security_name or '',
+            'contextname': snmp.context_name or '',
+            'securitylevel': ZabbixHostInterfaceSNMPSecurityChoices.to_zabbix(level),
+        })
+        if level != ZabbixHostInterfaceSNMPSecurityChoices.NANP:
+            details['authprotocol'] = ZabbixHostInterfaceSNMPAuthProtocolChoices.to_zabbix(snmp.auth_protocol)
+            if snmp.auth_passphrase:
+                details['authpassphrase'] = snmp.auth_passphrase
+        if level == ZabbixHostInterfaceSNMPSecurityChoices.AP:
+            details['privprotocol'] = ZabbixHostInterfaceSNMPPrivacyProtocolChoices.to_zabbix(snmp.priv_protocol)
+            if snmp.priv_passphrase:
+                details['privpassphrase'] = snmp.priv_passphrase
+        return details
 
-            # Get interface information
-            interface_info = self._get_interface_info(vm)
-            ip = interface_info.get('ip')
-            snmp = interface_info.get('snmp', {})
+    #
+    # Push
+    #
 
-            # Get existing host to verify it exists
-            try:
-                host_result = zabbix.host.get(hostids=[int(zabbix_host.zid)])  # type: ignore
-                if not host_result:
-                    self.log.error(f'Host {vm.name} not found in Zabbix with ID {zabbix_host.zid}')
-                    return False
-            except Exception as e:
-                self.log.error(f'Error retrieving host {vm.name}: {e}')
-                return False
-
-            # Get current interface info
-            try:
-                interface_result = zabbix.hostinterface.get(hostids=[int(zabbix_host.zid)])  # type: ignore
-                current_interface = interface_result[0] if interface_result else {}
-            except Exception as e:
-                self.log.error(f'Error retrieving interface for {vm.name}: {e}')
-                return False
-
-            # Prepare host update data
-            update_data: dict[str, Any] = {
-                'hostid': str(zabbix_host.zid),
-                'name': vm.name,
-            }
-
-            # Add templates if any
-            templates = list(zabbix_host.templates.all())
-            if templates:
-                update_data['templates'] = [{'templateid': str(t.zid)} for t in templates]
-
-            # Add groups if any
-            groups = list(zabbix_host.groups.all())
-            if groups:
-                update_data['groups'] = [{'groupid': str(g.zid)} for g in groups]
-
-            # Update host basic info
-            try:
-                zabbix.host.update(**update_data)  # type: ignore
-            except Exception as e:
-                self.log.error(f'Error updating host {vm.name}: {e}')
-                return False
-
-            # Update interface if needed
-            if ip and current_interface:
-                interface_id = current_interface.get('interfaceid')
-                current_ip = current_interface.get('ip')
-                current_snmp_version = current_interface.get('details', {}).get('version')
-
-                if current_ip != ip or (snmp and current_snmp_version != snmp.get('version')):
-                    self.log.info(f'Interface mismatch detected for {vm.name}. Current IP: {current_ip}, Desired IP: {ip}')
-
-                    interface_update = {
-                        'interfaceid': interface_id,
-                    }
-
-                    if current_ip != ip:
-                        interface_update['ip'] = ip
-
-                    if snmp:
-                        if 'details' not in interface_update:
-                            interface_update['details'] = {}
-                        for key, value in snmp.items():
-                            interface_update['details'][key] = value
-
-                    try:
-                        zabbix.hostinterface.update(**interface_update)  # type: ignore
-                        self.log.info(f'Updated interface for {vm.name}')
-                    except Exception as e:
-                        self.log.warning(f'Error updating interface for {vm.name}: {e}')
-                        # Don't fail completely, host update succeeded
-
-            self.log.info(f'Successfully pushed {vm.name} to Zabbix')
-            zabbix_host.last_synced = datetime.now()
-            zabbix_host.save(update_fields=['last_synced'])
-            return True
-
-        except Exception as e:
-            self.log.error(f'Error pushing virtual machine to Zabbix: {e}', exc_info=True)
-            return False
-
-
-@system_job(interval=1440)
-class SystemSyncNetBoxDeviceToZabbix(PushSyncMixin, JobRunner):
-    """System job to sync NetBox Devices to Zabbix."""
-
-    def run(self, data=None, commit=True, *args, **kwargs):
-        """Run the sync job."""
-        if get_config().DEBUG:
-            self.logger.info("DEBUG mode enabled, Skipping")
+    def push_host(self, api, host):
+        if host.assigned_object is None:
+            self.log.warning(f'{host} has no assigned object; skipping')
             return
 
-        with event_tracking(request=None):
-            self.sync_devices()
+        data = self.build_host(host)
+        interfaces = list(host.interfaces.select_related('ip', 'snmp'))
 
-    def sync_devices(self):
-        """Sync all enabled device syncs to Zabbix."""
-        synced_count = 0
-        failed_count = 0
+        if host.zid is None:
+            # Adopt an existing Zabbix host with the same name rather than failing to create a duplicate
+            existing = api.host.get(filter={'host': data['host']}, output=['hostid'])
+            if existing:
+                host.zid = int(existing[0]['hostid'])
+                ZabbixHost.objects.filter(pk=host.pk).update(zid=host.zid)
+                self.log.info(f'Linked {host} to existing Zabbix host {host.zid}')
 
-        # Get Device ContentType
-        device_ct = ContentType.objects.get_for_model(Device)
+        if host.zid is None:
+            payloads = [self.build_interface(interface) for interface in interfaces]
+            result = api.host.create(interfaces=payloads, **data)
+            host.zid = int(result['hostids'][0])
+            ZabbixHost.objects.filter(pk=host.pk).update(zid=host.zid)
+            self.link_interfaces(api, host, interfaces)
+            self.push_macros(api, host)
+            self.log.info(f'Created {host} in Zabbix (host ID {host.zid})')
+        else:
+            api.host.update(hostid=str(host.zid), **data)
+            self.push_interfaces(api, host, interfaces)
+            self.push_macros(api, host)
+            self.log.info(f'Updated {host} in Zabbix (host ID {host.zid})')
 
-        # Get all ZabbixHost instances assigned to Devices
-        zabbix_hosts = ZabbixHost.objects.filter(
-            assigned_object_type=device_ct,
-            server__isnull=False
-        ).select_related('server')
+        ZabbixHost.objects.filter(pk=host.pk).update(last_synced=timezone.now())
 
-        for zabbix_host in zabbix_hosts:
-            try:
-                if self.push_device_to_zabbix(zabbix_host):
-                    synced_count += 1
-                else:
-                    failed_count += 1
-            except Exception as e:
-                self.logger.error(f'Error syncing ZabbixHost {zabbix_host.pk}: {e}')
-                failed_count += 1
+    def push_interfaces(self, api, host, interfaces):
+        remote = {
+            int(entry['interfaceid']): entry
+            for entry in api.hostinterface.get(hostids=[str(host.zid)], output='extend')
+        }
+        # Update existing interfaces before creating new ones, so that "main" interface changes are applied first
+        for interface in sorted(interfaces, key=lambda i: i.zid not in remote):
+            data = self.build_interface(interface)
+            if interface.zid in remote:
+                api.hostinterface.update(interfaceid=str(interface.zid), **data)
+            else:
+                result = api.hostinterface.create(hostid=str(host.zid), **data)
+                interface.zid = int(result['interfaceids'][0])
+                ZabbixHostInterface.objects.filter(pk=interface.pk).update(zid=interface.zid)
 
-        self.logger.info(f'Device sync completed: {synced_count} synced, {failed_count} failed')
-
-
-@system_job(interval=1440)
-class SystemSyncNetBoxVirtualMachineToZabbix(PushSyncMixin, JobRunner):
-    """System job to sync NetBox Virtual Machines to Zabbix."""
-
-    def run(self, data=None, commit=True, *args, **kwargs):
-        """Run the sync job."""
-        if get_config().DEBUG:
-            self.logger.info("DEBUG mode enabled, Skipping")
+    def push_macros(self, api, host):
+        macros = list(host.macros.all())
+        if not macros:
             return
+        remote = {
+            int(entry['hostmacroid']): entry
+            for entry in api.usermacro.get(hostids=[str(host.zid)], output='extend')
+        }
+        by_name = {entry['macro']: entry for entry in remote.values()}
+        for macro in macros:
+            data = self.build_macro(macro)
+            entry = remote.get(macro.zid) if macro.zid else None
+            if entry is None and macro.macro in by_name:
+                # Link to an existing Zabbix macro of the same name rather than failing to create a duplicate
+                entry = by_name[macro.macro]
+                macro.zid = int(entry['hostmacroid'])
+                ZabbixHostMacro.objects.filter(pk=macro.pk).update(zid=macro.zid)
+            if entry is not None:
+                if any(str(entry.get(key, '')) != str(value) for key, value in data.items()):
+                    api.usermacro.update(hostmacroid=str(macro.zid), **data)
+            else:
+                result = api.usermacro.create(hostid=str(host.zid), **data)
+                macro.zid = int(result['hostmacroids'][0])
+                ZabbixHostMacro.objects.filter(pk=macro.pk).update(zid=macro.zid)
 
-        with event_tracking(request=None):
-            self.sync_virtual_machines()
+    def link_interfaces(self, api, host, interfaces):
+        """
+        Record the Zabbix IDs of interfaces created along with a host.
+        """
+        remote = api.hostinterface.get(hostids=[str(host.zid)], output='extend')
+        unmatched = list(remote)
+        for interface in interfaces:
+            data = self.build_interface(interface)
+            for entry in unmatched:
+                if all(
+                    str(entry.get(key, '')) == str(data[key]) for key in ('type', 'main', 'useip', 'ip', 'dns', 'port')
+                ):
+                    interface.zid = int(entry['interfaceid'])
+                    ZabbixHostInterface.objects.filter(pk=interface.pk).update(zid=interface.zid)
+                    unmatched.remove(entry)
+                    break
+            else:
+                self.log.warning(f'Unable to determine the Zabbix ID of interface {interface}')
 
-    def sync_virtual_machines(self):
-        """Sync all enabled VM syncs to Zabbix."""
-        synced_count = 0
-        failed_count = 0
 
-        # Get VirtualMachine ContentType
-        vm_ct = ContentType.objects.get_for_model(VirtualMachine)
+class ManualPushZabbixHosts(PushZabbixHostsMixin, JobInstanceMixin, JobRunner):
+    class Meta:
+        name = 'Manual Push Zabbix Hosts'
+        description = 'Push hosts with pending changes in NetBox to Zabbix'
 
-        # Get all ZabbixHost instances assigned to VirtualMachines
-        zabbix_hosts = ZabbixHost.objects.filter(
-            assigned_object_type=vm_ct,
-            server__isnull=False
-        ).select_related('server')
+    def run(self, *args, **kwargs):
+        self.push_hosts()
 
-        for zabbix_host in zabbix_hosts:
-            try:
-                if self.push_virtual_machine_to_zabbix(zabbix_host):
-                    synced_count += 1
-                else:
-                    failed_count += 1
-            except Exception as e:
-                self.logger.error(f'Error syncing ZabbixHost {zabbix_host.pk}: {e}')
-                failed_count += 1
 
-        self.logger.info(f'Virtual Machine sync completed: {synced_count} synced, {failed_count} failed')
+class DeleteZabbixObject(JobRunner):
+    """
+    Delete a host, host interface or host macro from Zabbix after it has been deleted in NetBox.
+    """
 
+    class Meta:
+        name = 'Delete Zabbix Object'
+
+    def run(self, server_id, api_name, zid, *args, **kwargs):
+        if api_name not in DELETE_ID_PARAMETERS:
+            raise ValueError(f'Unsupported Zabbix object type: {api_name}')
+
+        server = ZabbixServer.objects.filter(pk=server_id).first()
+        if server is None or not server.enabled:
+            self.logger.info(f'Zabbix server {server_id} no longer exists or is disabled; not deleting {api_name} {zid}')
+            return
+        delete_zabbix_object(server, api_name, zid, self.logger)

@@ -7,7 +7,12 @@ __all__ = (
     'SNMPPrivChoices',
     'SNMPSecurityChoices',
     'SNMPVersionChoices',
+    'ZabbixHostStatusChoices',
     'ZabbixHostInterfaceTypeChoices',
     'ZabbixHostInterfaceConnectionChoices',
-    #'ZabbixHostInterface'
+    'ZabbixHostInterfaceSNMPVersionChoices',
+    'ZabbixHostInterfaceSNMPSecurityChoices',
+    'ZabbixHostInterfaceSNMPAuthProtocolChoices',
+    'ZabbixHostInterfaceSNMPPrivacyProtocolChoices',
+    'ZabbixHostMacroTypeChoices',
 )

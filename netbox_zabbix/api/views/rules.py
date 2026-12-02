@@ -1,0 +1,22 @@
+from netbox.api.viewsets import NetBoxModelViewSet
+
+from netbox_zabbix.api.serializers import ZabbixHostMacroSerializer, ZabbixRuleSerializer
+from netbox_zabbix.filtersets import ZabbixHostMacroFilterSet, ZabbixRuleFilterSet
+from netbox_zabbix.models import ZabbixHostMacro, ZabbixRule
+
+__all__ = (
+    'ZabbixHostMacroViewSet',
+    'ZabbixRuleViewSet',
+)
+
+
+class ZabbixHostMacroViewSet(NetBoxModelViewSet):
+    filterset_class = ZabbixHostMacroFilterSet
+    queryset = ZabbixHostMacro.objects.all()
+    serializer_class = ZabbixHostMacroSerializer
+
+
+class ZabbixRuleViewSet(NetBoxModelViewSet):
+    filterset_class = ZabbixRuleFilterSet
+    queryset = ZabbixRule.objects.all()
+    serializer_class = ZabbixRuleSerializer

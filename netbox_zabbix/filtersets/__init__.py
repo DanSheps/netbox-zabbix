@@ -5,8 +5,12 @@ __all__ = (
     'ZabbixHostGroupFilterSet',
     'ZabbixHostInterfaceFilterSet',
     'ZabbixHostInterfaceSNMPFilterSet',
+    'ZabbixHostMacroFilterSet',
+    'ZabbixHostTemplateFilterSet',
+    'ZabbixInterfaceTemplateFilterSet',
     'ZabbixProxyFilterSet',
     'ZabbixProxyGroupFilterSet',
+    'ZabbixRuleFilterSet',
     'ZabbixServerFilterSet',
     'ZabbixTemplateFilterSet',
 )

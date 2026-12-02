@@ -10,4 +10,8 @@ router.register('host', ZabbixHostViewSet)
 router.register('template', ZabbixTemplateViewSet)
 router.register('host-interface', ZabbixHostInterfaceViewSet)
 router.register('host-interface-snmp', ZabbixHostInterfaceSNMPViewSet)
+router.register('host-macro', ZabbixHostMacroViewSet)
+router.register('host-template', ZabbixHostTemplateViewSet)
+router.register('interface-template', ZabbixInterfaceTemplateViewSet)
+router.register('rule', ZabbixRuleViewSet)
 urlpatterns = router.urls

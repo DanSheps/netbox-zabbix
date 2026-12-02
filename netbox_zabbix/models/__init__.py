@@ -1,6 +1,5 @@
 from .zabbix import *
 
-
 __all__ = (
     'ZabbixServer',
     'ZabbixProxy',
@@ -9,6 +8,10 @@ __all__ = (
     'ZabbixHostGroup',
     'ZabbixHostInterface',
     'ZabbixHostInterfaceSNMP',
+    'ZabbixHostMacro',
     'ZabbixHostTemplate',
+    'ZabbixInterfaceTemplate',
+    'ZabbixRule',
+    'ZabbixRuleMatch',
     'ZabbixTemplate',
 )

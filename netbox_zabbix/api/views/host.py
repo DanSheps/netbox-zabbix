@@ -10,6 +10,8 @@ __all__ = (
     'ZabbixHostViewSet',
     'ZabbixHostInterfaceViewSet',
     'ZabbixHostInterfaceSNMPViewSet',
+    'ZabbixHostTemplateViewSet',
+    'ZabbixInterfaceTemplateViewSet',
 )
 
 
@@ -35,3 +37,15 @@ class ZabbixHostInterfaceSNMPViewSet(NetBoxModelViewSet):
     filterset_class = ZabbixHostInterfaceSNMPFilterSet
     queryset = ZabbixHostInterfaceSNMP.objects.all()
     serializer_class = ZabbixHostInterfaceSNMPSerializer
+
+
+class ZabbixHostTemplateViewSet(NetBoxModelViewSet):
+    filterset_class = ZabbixHostTemplateFilterSet
+    queryset = ZabbixHostTemplate.objects.all()
+    serializer_class = ZabbixHostTemplateSerializer
+
+
+class ZabbixInterfaceTemplateViewSet(NetBoxModelViewSet):
+    filterset_class = ZabbixInterfaceTemplateFilterSet
+    queryset = ZabbixInterfaceTemplate.objects.all()
+    serializer_class = ZabbixInterfaceTemplateSerializer

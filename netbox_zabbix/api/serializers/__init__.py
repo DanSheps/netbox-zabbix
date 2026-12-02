@@ -5,8 +5,12 @@ __all__ = (
     'ZabbixHostSerializer',
     'ZabbixHostInterfaceSerializer',
     'ZabbixHostInterfaceSNMPSerializer',
+    'ZabbixHostMacroSerializer',
+    'ZabbixHostTemplateSerializer',
+    'ZabbixInterfaceTemplateSerializer',
     'ZabbixProxyGroupSerializer',
     'ZabbixProxySerializer',
+    'ZabbixRuleSerializer',
     'ZabbixServerSerializer',
     'ZabbixTemplateSerializer',
 )

@@ -15,23 +15,9 @@ class ZabbixPlugin(PluginConfig):
     author_email = metadata.get('Author-email')
     base_url = 'zabbix'
     min_version = '4.5.0'
-    required_settings = [
-        'username',
-        'password',
-    ]
+    required_settings = []
     default_settings = {
-        'tags': ['automation: monitoring'],
-        'snmp': {
-            'version': '2c',  # 1, 2c, 3
-            'community': None,
-            'context': None,
-            'username': None,
-            'level': None,  # None, noAuthNoPriv, authNoPriv, authPriv
-            'auth_protocol': None,  # None, MD5, SHA1, SHA224, SHA256, SHA384, SHA512
-            'auth_passphrase': None,
-            'priv_protocol': None,  # None, DES, AES128, AES192, AES256, AES192C, AES256C
-            'priv_passphrase': None,
-        },
+        'sync_interval': 1440,  # Minutes between scheduled two-way synchronizations
     }
     queues = []
     validated_config = None
@@ -39,11 +25,9 @@ class ZabbixPlugin(PluginConfig):
 
     def ready(self):
         super().ready()
-        try:
-            from netbox_zabbix.jobs.zabbix import SystemSyncZabbixHostGroups
-        except ImportError:
-            pass
-
+        # Register background jobs (including the scheduled sync), the deletion signal handlers and the rule triggers
+        from netbox_zabbix import jobs  # noqa: F401
+        from netbox_zabbix.signals import rules, sync  # noqa: F401
 
         try:
             from netbox_zabbix.signals.change_logging import (

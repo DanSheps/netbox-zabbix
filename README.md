@@ -1,71 +1,168 @@
 # Netbox Zabbix
 
-A plugin to sync NetBox to Zabbix.
+A NetBox plugin providing two-way synchronization between NetBox and Zabbix.
 
-# Features
+# Requirements
 
-* Automatically update/delete zabbix with device information
+* Zabbix 7.0 or later (proxy groups, `monitored_by` and SNMP `max_repetitions` are used)
+* A Zabbix API token with permission to read proxies, proxy groups, templates and host groups, and to manage hosts
 
 # Installation
 
-1. Install the plugin within your environment (pip install netbox-zabbix)
-2. Create required configurations within NetBox:
-   - username: Zabbix username
-   - password: Zabbix password
-   - tags: A list of tags to filter on for determining if the signal should fire.  Optional
-   - snmp: dictionary with various SNMP settings.  Optional
-   - group: Default host group.  Optional
-3. Optionally, configure additional settings using configuration contexts with the root dictionary name of "zabbix":
-   - Dictionary with the same settings available within the configuration.
-4. Create a custom field to hold the zabbix host id:
-   - Name: `zabbix_hostid`
-   - Content type: `Device`
-   - Label: `Zabbix Host ID`
-   - Type: `Integer`
-   - Required: `False`
-   - UI visibility: `readonly`
-5. Optionally, create a custom field to hold the zabbix host group id, if not using the default set group or configuration contexts
-   - Name: `zabbix_group`
-   - Content type: `Device Type`
-   - Label: `Zabbix Group`
-   - Type: `Integer`
-   - Required: `False`
-   - UI visibility:`read/write`
-   
-# SNMP Configuration
+1. Install the plugin within your environment (`pip install netbox-zabbix`).
+2. Add `netbox_zabbix` to `PLUGINS` and run `manage.py migrate`.
+3. Create a **Zabbix Server** in NetBox with the API URL and API token.
+4. Optionally run `manage.py testapi` to verify NetBox can reach the API of every configured Zabbix server.
 
-The SNMP configuration is quite robust and for pushing to Zabbix.
-
-The SNMP dictionary can include any of the following:
+# Settings
 
 ```python
-{
-    'version': '2c',  # 1, 2c, 3
-    'community': None,
-    'context': None,
-    'username': None,
-    'level': None,  # None, noAuthNoPriv, authNoPriv, authPriv
-    'auth_protocol': None,  # None, MD5, SHA1, SHA224, SHA256, SHA384, SHA512
-    'auth_passphrase': None,
-    'priv_protocol': None,  # None, DES, AES128, AES192, AES256, AES192C, AES256C
-    'priv_passphrase': None,
+PLUGINS_CONFIG = {
+    'netbox_zabbix': {
+        'sync_interval': 1440,  # Minutes between scheduled two-way synchronizations
+    },
 }
 ```
 
-# Config Contexts
+# Data Model
 
-Configuration Zabbix settings using Config Contexts within NetBox is available as well, which provide a much more robust configuration platform.  Any options from the settings can be used within the configuration context.
+| NetBox model | Zabbix object | Direction |
+|---|---|---|
+| Zabbix Proxy Group | Proxy group | Zabbix → NetBox |
+| Zabbix Proxy | Proxy | Zabbix → NetBox |
+| Zabbix Template | Template | Zabbix → NetBox |
+| Zabbix Host Group | Host group | Zabbix → NetBox |
+| Zabbix Host | Host (assigned to a device, VDC, virtual chassis or virtual machine) | Two-way |
+| Zabbix Host Interface | Host interface | Two-way |
+| Zabbix Host Interface SNMP | Host interface SNMP details | Two-way |
+| Zabbix Host Macro | Host user macro | Two-way |
+| Zabbix Host Template | - (NetBox automation) | NetBox ? Zabbix |
+| Zabbix Interface Template | - (NetBox automation) | NetBox ? Zabbix |
+| Zabbix Rule | - (NetBox automation) | NetBox ? Zabbix |
 
-Confiuration context could look like:
+All Zabbix objects are scoped to a Zabbix server and identified by their Zabbix ID (`zid`). The Zabbix host name is
+the name of the assigned NetBox object.
 
-```python
-{
-    'snmp': { 'community': 'public'},
-    'tags': ['zabbix']
-}
-```
+# Automation
 
-# Future
+Host and interface templates enroll devices and virtual machines in Zabbix automatically. Both match objects using
+the same criteria: regions, site groups, sites, locations, device types, roles, platforms, cluster types, cluster
+groups, clusters, tenant groups, tenants and tags. An object must match at least one selected value of every
+populated criterion; regions, site groups, locations, roles, platforms and tenant groups also match their
+descendants. A template with no criteria matches nothing. Locations and device types only match devices. Objects
+without a name are never matched.
 
-* Separate model for storing Zabbix information (instead of custom field)
-* Separate model for storing configuration information (Remove config contexts, configuration parameters)
+## Host Templates
+
+A host template belongs to a Zabbix server and defines host groups (at least one), templates and optionally a proxy
+or proxy group. For every enabled host template:
+
+* **Create** - a matching object without a host on the template's server gets a new host, with the host groups and
+  templates of every host template it matches and the proxy/proxy group of the first (by name). The host records
+  the template that created it.
+* **Reconcile** - a matching object which already has a host gets any missing host groups and templates added.
+  Nothing is ever removed, and hosts created manually or pulled from Zabbix are never taken over.
+* **Retire** - a host created by a host template is deleted (from NetBox and Zabbix) once its object no longer
+  matches any enabled host template of that server.
+
+Disabling a host template stops all three actions for it; hosts it created are kept.
+
+## Interface Templates
+
+An interface template defines an interface type, connection type, port (blank for the default port of the type)
+and, for SNMP interfaces, the SNMP settings. For every Zabbix host on an enabled server whose object matches an
+enabled interface template, an interface is created using the object's primary IP address (and its DNS name for DNS
+connections; objects without them are skipped). An existing interface of the same type on the same IP address
+satisfies the template. Interfaces created by a template are kept in line with it, and are deleted once the object
+no longer matches (another interface of the same type is then made the default).
+
+## Rules
+
+A rule applies a macro, templates and/or host groups to the Zabbix hosts of NetBox objects that match a set of
+conditions, and removes them again once the object no longer matches. A rule is evaluated against one object type:
+
+| Object type | Hosts the rule applies to |
+|---|---|
+| Device, virtual device context, virtual chassis, virtual machine | The object's own hosts |
+| Interface, module | The hosts of the parent device and its virtual chassis |
+| VM interface | The hosts of the parent virtual machine |
+
+**Conditions** use the [event rule](https://netboxlabs.com/docs/netbox/reference/conditions/) syntax and are
+evaluated against the object's REST API representation. Empty conditions match every object of the type. A condition
+referring to a missing attribute (or one beneath a null value, e.g. `lag.id` on an interface without a LAG) does not
+match.
+
+**Macros** - the macro name and value may contain Jinja2, rendered with the matching object as `object`. Macros
+managed by a rule are marked as such and described as `Managed by NetBox rule: <name>`. If several rules set the same
+macro on a host, the rule with the lowest weight (then name) wins. A manually created macro with the same name is
+taken over by the rule.
+
+**Templates and host groups** require the rule to be limited to a Zabbix server. Only templates and host groups that
+a rule added are removed again; ones the host already had are left alone, and a host's last host group is never
+removed.
+
+Rules are re-evaluated in a background job whenever a relevant object is created, edited (including tags) or deleted
+? editing a device also re-evaluates rules for its interfaces and modules ? as well as when a rule is saved, a Zabbix
+host is created, and during every scheduled sync. Disabling or deleting a rule removes everything it applied.
+
+Example: enable monitoring of connected LAG member interfaces (object type *DCIM > Interface*):
+
+* Conditions:
+
+  ```json
+  {"and": [
+    {"attr": "lag", "value": null, "negate": true},
+    {"attr": "cable", "value": null, "negate": true}
+  ]}
+  ```
+
+* Macro: `{$IF.MONITOR:"{{ object.name }}"}`, value `1`
+
+When the interface is removed from the LAG or its cable is disconnected, the macro is deleted from the host.
+
+Example: apply a template to a device type (object type *DCIM > Device*, Zabbix server set):
+
+* Conditions: `{"attr": "device_type.slug", "value": "c9300-48p"}`
+* Templates: `Cisco IOS by SNMP`
+
+## Host Macros
+
+Host macros are synchronized in both directions with the host's user macros. Secret macro values are never returned
+by Zabbix: the NetBox value is kept, and a secret macro without a value in NetBox leaves the Zabbix value unchanged.
+Secret values are masked in the UI and REST API.
+
+# Synchronization
+
+The **Sync Zabbix** system job runs every `sync_interval` minutes against every enabled Zabbix server, in this order:
+
+1. Pull proxy groups, proxies, templates and host groups.
+2. Apply host and interface templates (see [Automation](#automation)).
+3. Apply rules (see [Rules](#rules)).
+4. Push every Zabbix Host that has changed in NetBox since its last sync (the host, or any of its interfaces, SNMP
+   settings or macros, was modified after `last_synced`). New hosts are created in Zabbix; an existing Zabbix host with the same
+   name is adopted.
+5. Pull hosts, host interfaces and host macros. Hosts that still have pending NetBox changes (e.g. because the push failed) are
+   skipped, so NetBox changes are never overwritten before they reach Zabbix.
+
+Conflict handling:
+
+* A host modified in NetBox since its last sync is pushed (NetBox wins); otherwise Zabbix is authoritative.
+* Objects deleted in Zabbix are deleted from NetBox on the next pull.
+* Deleting a Zabbix Host, Host Interface or Host Macro in NetBox deletes it from Zabbix (via a background job).
+* SNMPv3 passphrases are only overwritten in NetBox when Zabbix returns them.
+
+Manual sync jobs can be queued from the **Sync** button on each list view; on the host and interface template
+lists it applies the templates, and on the rule list it applies all rules, then pushes the resulting changes. `manage.py testsync` runs the full
+synchronization immediately (also when `DEBUG` is enabled, where the scheduled job is skipped).
+
+# Upgrading
+
+Migration `0005` marks all existing hosts that already have a Zabbix ID as synchronized, so the first run after the
+upgrade does not push every host. The previous per-model `SystemSync*` jobs are retired: if they are still scheduled
+they log a message and stop rescheduling themselves.
+
+Migration `0006` assigns existing host templates to the Zabbix server of their templates/host groups (or to the only
+server, if there is just one). Host templates whose server cannot be determined are disabled and must be assigned a
+server before they are enabled again.
+
+Migration `0007` adds host macros and rules. Existing Zabbix host macros are imported on the next sync.

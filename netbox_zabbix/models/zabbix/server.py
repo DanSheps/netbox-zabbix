@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext as _
 
@@ -109,7 +110,7 @@ class ZabbixProxy(ZabbixID, PrimaryModel):
     )
     group = models.ForeignKey(
         to=ZabbixProxyGroup,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name='proxies',
         verbose_name=_('Proxy Group'),
         null=True,
@@ -139,3 +140,10 @@ class ZabbixProxy(ZabbixID, PrimaryModel):
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        super().clean()
+        if self.group and self.server_id and self.group.server_id != self.server_id:
+            raise ValidationError(
+                {'group': _('The proxy group must belong to the same Zabbix server as the proxy.')}
+            )

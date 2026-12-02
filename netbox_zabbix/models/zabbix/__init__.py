@@ -1,6 +1,8 @@
 from .host import *
 from .server import *
 from .template import *
+from .automation import *
+from .rules import *
 
 __all__ = (
     'ZabbixServer',
@@ -10,6 +12,10 @@ __all__ = (
     'ZabbixHostGroup',
     'ZabbixHostInterface',
     'ZabbixHostInterfaceSNMP',
+    'ZabbixHostMacro',
     'ZabbixHostTemplate',
+    'ZabbixInterfaceTemplate',
+    'ZabbixRule',
+    'ZabbixRuleMatch',
     'ZabbixTemplate',
 )

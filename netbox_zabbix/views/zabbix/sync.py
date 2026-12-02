@@ -5,9 +5,8 @@ These views handle queuing of manual sync jobs for various Zabbix entity types.
 """
 
 from django.contrib import messages
-from django.http import HttpResponseRedirect
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
-from django.utils import timezone
 from django.views.generic import View
 from utilities.views import register_model_view, GetReturnURLMixin
 
@@ -17,6 +16,8 @@ from netbox_zabbix.jobs import (
     ManualSyncZabbixHostGroups,
     ManualSyncZabbixTemplates,
     ManualSyncZabbixHost,
+    ManualApplyZabbixRules,
+    ManualApplyZabbixTemplates,
 )
 from netbox_zabbix.models import (
     ZabbixProxyGroup,
@@ -24,6 +25,9 @@ from netbox_zabbix.models import (
     ZabbixHostGroup,
     ZabbixTemplate,
     ZabbixHost,
+    ZabbixHostTemplate,
+    ZabbixInterfaceTemplate,
+    ZabbixRule,
 )
 
 __all__ = (
@@ -32,6 +36,9 @@ __all__ = (
     'ZabbixHostGroupSyncView',
     'ZabbixTemplateSyncView',
     'ZabbixHostSyncView',
+    'ZabbixHostTemplateSyncView',
+    'ZabbixInterfaceTemplateSyncView',
+    'ZabbixRuleSyncView',
 )
 
 
@@ -47,6 +54,16 @@ class ManualSyncViewMixin:
     queryset = None
     template_name = 'netbox_zabbix/sync.html'
 
+    def dispatch(self, request, *args, **kwargs):
+        model = self.queryset.model
+        permissions = (
+            f'{model._meta.app_label}.{action}_{model._meta.model_name}'
+            for action in ('add', 'change', 'delete')
+        )
+        if not all(request.user.has_perm(permission) for permission in permissions):
+            raise PermissionDenied()
+        return super().dispatch(request, *args, **kwargs)
+
     def get(self, request, *args, **kwargs):
         """Display confirmation page for sync."""
         context = {
@@ -59,7 +76,7 @@ class ManualSyncViewMixin:
         """Queue the manual sync job and redirect with success message."""
         if self.job_class:
             # Instantiate and enqueue the job
-            self.job_class.enqueue(schedule_at=timezone.now())
+            self.job_class.enqueue(user=request.user, immediate=False)
 
             # Add success message
             messages.success(
@@ -109,3 +126,27 @@ class ZabbixHostSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
 
     queryset = ZabbixHost.objects.all()
     job_class = ManualSyncZabbixHost
+
+
+@register_model_view(ZabbixHostTemplate, name='sync', path='sync', detail=False)
+class ZabbixHostTemplateSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
+    """Apply host and interface templates and push the resulting changes to Zabbix."""
+
+    queryset = ZabbixHostTemplate.objects.all()
+    job_class = ManualApplyZabbixTemplates
+
+
+@register_model_view(ZabbixInterfaceTemplate, name='sync', path='sync', detail=False)
+class ZabbixInterfaceTemplateSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
+    """Apply host and interface templates and push the resulting changes to Zabbix."""
+
+    queryset = ZabbixInterfaceTemplate.objects.all()
+    job_class = ManualApplyZabbixTemplates
+
+
+@register_model_view(ZabbixRule, name='sync', path='sync', detail=False)
+class ZabbixRuleSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
+    """Apply all rules and push the affected hosts to Zabbix."""
+
+    queryset = ZabbixRule.objects.all()
+    job_class = ManualApplyZabbixRules
