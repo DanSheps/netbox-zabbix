@@ -113,7 +113,7 @@ class ApplyZabbixTemplatesMixin:
             self.log.error(f'Failed to apply interface templates: {e}')
 
     @staticmethod
-    def get_matches(templates):
+    def get_template_matches(templates):
         """
         Return {(content type ID, object ID): (object, [matching templates])}.
         """
@@ -136,7 +136,7 @@ class ApplyZabbixTemplatesMixin:
             .prefetch_related('templates', 'groups')
         )
         active = {host_template.pk for host_template in host_templates}
-        matches = self.get_matches(host_templates)
+        matches = self.get_template_matches(host_templates)
         hosts = {
             (host.assigned_object_type_id, host.assigned_object_id): host
             for host in ZabbixHost.objects.filter(server=server).prefetch_related('groups', 'templates')
@@ -204,7 +204,7 @@ class ApplyZabbixTemplatesMixin:
     def apply_interface_templates(self, servers):
         interface_templates = list(ZabbixInterfaceTemplate.objects.filter(enabled=True))
         active = {template.pk for template in interface_templates}
-        matches = self.get_matches(interface_templates)
+        matches = self.get_template_matches(interface_templates)
 
         hosts = ZabbixHost.objects.filter(server__in=servers).prefetch_related('interfaces__snmp')
         for host in hosts:
