@@ -107,14 +107,14 @@ class ApplyZabbixRulesMixin:
                 if self.is_active(rule):
                     affected |= self.reconcile_rule(rule)
                 elif not rule.enabled:
-                    for match in self.get_matches(rule=rule):
+                    for match in self.get_rule_matches(rule=rule):
                         affected |= self.retire_match(match)
             except Exception as e:
                 self.log.error(f'Failed to apply rule {rule}: {e}')
         return affected
 
     @staticmethod
-    def get_matches(**filters):
+    def get_rule_matches(**filters):
         # Matches on disabled servers are left alone
         return list(
             ZabbixRuleMatch.objects.filter(**filters)
@@ -150,7 +150,7 @@ class ApplyZabbixRulesMixin:
                 affected |= self.sync_matches(rule, content_type_id, obj.pk, obj, hosts)
                 kept.add(obj.pk)
 
-        for match in self.get_matches(rule=rule):
+        for match in self.get_rule_matches(rule=rule):
             if match.object_type_id != content_type_id or match.object_id not in kept:
                 affected |= self.retire_match(match)
         return affected
@@ -210,7 +210,7 @@ class ApplyZabbixRulesMixin:
                 if hosts:
                     matched.add(rule.pk)
 
-        for match in self.get_matches(object_type_id=content_type_id, object_id=object_id):
+        for match in self.get_rule_matches(object_type_id=content_type_id, object_id=object_id):
             if match.rule_id in matched:
                 continue
             # Leave matches of rules limited to a disabled server alone
@@ -271,7 +271,7 @@ class ApplyZabbixRulesMixin:
         affected = set()
         existing = {
             match.host_id: match
-            for match in self.get_matches(rule=rule, object_type_id=content_type_id, object_id=object_id)
+            for match in self.get_rule_matches(rule=rule, object_type_id=content_type_id, object_id=object_id)
         }
         for host_id, match in existing.items():
             if host_id not in hosts:

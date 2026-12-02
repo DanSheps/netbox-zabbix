@@ -154,7 +154,7 @@ class InterfaceRetirementTests(SimpleTestCase):
             interfaces=SimpleNamespace(all=lambda: [first, second, retained]),
         )
         mixin = ApplyZabbixTemplatesMixin()
-        mixin.get_matches = mock.Mock(return_value={(1, 1): (object(), [SimpleNamespace(pk=3)])})
+        mixin.get_template_matches = mock.Mock(return_value={(1, 1): (object(), [SimpleNamespace(pk=3)])})
         mixin.apply_interface_template = mock.Mock()
         templates = [SimpleNamespace(pk=pk) for pk in (1, 2, 3)]
         with (
