@@ -217,7 +217,7 @@ class ApplyZabbixTemplatesMixin:
                     self.log.error(f'Failed to apply interface template {template} to {host}: {e}')
 
             matched_ids = {template.pk for template in matched}
-            for interface in interfaces:
+            for interface in interfaces[:]:
                 if interface.interface_template_id in active and interface.interface_template_id not in matched_ids:
                     self.retire_interface(interface, interfaces)
 

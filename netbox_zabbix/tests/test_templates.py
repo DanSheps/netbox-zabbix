@@ -2,6 +2,7 @@
 Database-free tests for host/interface template matching and the template engine's comparisons.
 """
 from types import SimpleNamespace
+from unittest import mock
 
 from django.test import SimpleTestCase
 from netaddr import IPNetwork
@@ -10,6 +11,7 @@ from ipam.models import IPAddress
 
 from netbox_zabbix.choices import *
 from netbox_zabbix.jobs.templates import (
+    ApplyZabbixTemplatesMixin,
     desired_interface_values,
     desired_snmp_values,
     interface_differs,
@@ -132,3 +134,38 @@ class InterfaceComparisonTests(SimpleTestCase):
         self.assertFalse(snmp_differs(snmp, values))
         snmp.bulk = not snmp.bulk
         self.assertTrue(snmp_differs(snmp, values))
+
+
+class InterfaceRetirementTests(SimpleTestCase):
+
+    def test_adjacent_obsolete_interfaces_are_all_retired(self):
+        def interface(template_id, main=False):
+            return SimpleNamespace(
+                interface_template_id=template_id, type='agent', main=main,
+                snapshot=mock.Mock(), delete=mock.Mock(), save=mock.Mock(),
+            )
+
+        first = interface(1, main=True)
+        second = interface(2)
+        retained = interface(3)
+        host = SimpleNamespace(
+            assigned_object_type_id=1,
+            assigned_object_id=1,
+            interfaces=SimpleNamespace(all=lambda: [first, second, retained]),
+        )
+        mixin = ApplyZabbixTemplatesMixin()
+        mixin.get_matches = mock.Mock(return_value={(1, 1): (object(), [SimpleNamespace(pk=3)])})
+        mixin.apply_interface_template = mock.Mock()
+        templates = [SimpleNamespace(pk=pk) for pk in (1, 2, 3)]
+        with (
+            mock.patch('netbox_zabbix.jobs.templates.ZabbixInterfaceTemplate.objects') as template_objects,
+            mock.patch('netbox_zabbix.jobs.templates.ZabbixHost.objects') as host_objects,
+        ):
+            template_objects.filter.return_value = templates
+            host_objects.filter.return_value.prefetch_related.return_value = [host]
+            mixin.apply_interface_templates([object()])
+
+        first.delete.assert_called_once()
+        second.delete.assert_called_once()
+        retained.delete.assert_not_called()
+        self.assertTrue(retained.main)
