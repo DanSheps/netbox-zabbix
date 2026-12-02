@@ -210,6 +210,19 @@ class ZabbixHostSerializer(ServerRelationshipsValidationMixin, PrimaryModelSeria
         brief_fields = ('id', 'url', 'display', 'zid')
         read_only_fields = ('zid', 'last_synced')
 
+    def validate(self, data):
+        server = data.get('server', getattr(self.instance, 'server', None))
+        errors = {}
+        for field in ('groups', 'templates'):
+            objects = data.get(field)
+            if objects is None:
+                objects = getattr(self.instance, field).all() if self.instance else []
+            if any(obj.server_id != getattr(server, 'pk', None) for obj in objects):
+                errors[field] = 'All selected objects must belong to the selected Zabbix server.'
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().validate(data)
+
 
 class ZabbixHostInterfaceSerializer(PrimaryModelSerializer):
     host = ZabbixHostSerializer(nested=True)
