@@ -54,6 +54,12 @@ class ZabbixRuleSerializer(PrimaryModelSerializer):
         )
         brief_fields = ('id', 'url', 'display', 'name')
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if 'macro_value' in data and instance.macro_type == ZabbixHostMacroTypeChoices.SECRET:
+            data['macro_value'] = None
+        return data
+
     def validate(self, data):
         server = data.get('server', getattr(self.instance, 'server', None))
         templates = data.get('templates')
