@@ -56,8 +56,11 @@ class ManualSyncViewMixin:
 
     def dispatch(self, request, *args, **kwargs):
         model = self.queryset.model
-        permission = f'{model._meta.app_label}.add_{model._meta.model_name}'
-        if not request.user.has_perm(permission):
+        permissions = (
+            f'{model._meta.app_label}.{action}_{model._meta.model_name}'
+            for action in ('add', 'change', 'delete')
+        )
+        if not all(request.user.has_perm(permission) for permission in permissions):
             raise PermissionDenied()
         return super().dispatch(request, *args, **kwargs)
 
