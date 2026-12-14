@@ -1,4 +1,5 @@
 import django_filters
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 from django.utils.translation import gettext as _
 
@@ -8,6 +9,7 @@ from utilities.filtersets import register_filterset
 
 from netbox_zabbix.choices import ZabbixHostMacroTypeChoices
 from netbox_zabbix.models import *
+from netbox_zabbix.models.zabbix.rules import ZABBIX_RULE_OBJECT_TYPES
 
 __all__ = ('ZabbixRuleFilterSet',)
 
@@ -20,6 +22,11 @@ class ZabbixRuleFilterSet(PrimaryModelFilterSet):
         label=_('Server (ID)'),
     )
     object_type = ContentTypeFilter()
+    object_type_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=ContentType.objects.filter(ZABBIX_RULE_OBJECT_TYPES),
+        field_name='object_type',
+        label=_('Object Type (ID)'),
+    )
     template_id = django_filters.ModelMultipleChoiceFilter(
         field_name='templates',
         queryset=ZabbixTemplate.objects.all(),
@@ -42,7 +49,7 @@ class ZabbixRuleFilterSet(PrimaryModelFilterSet):
 
     class Meta:
         model = ZabbixRule
-        fields = ['id', 'q', 'name', 'enabled', 'object_type_id', 'weight', 'macro', 'description']
+        fields = ['id', 'q', 'name', 'enabled', 'weight', 'macro', 'description']
 
     def search(self, queryset, name, value):
         if not value.strip():

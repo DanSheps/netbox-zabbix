@@ -142,6 +142,15 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
         blank=True,
         help_text=_('Last synchronization timestamp'),
     )
+    discovered = models.BooleanField(
+        default=False,
+        editable=False,
+        verbose_name=_('Discovered'),
+        help_text=_(
+            'Created in Zabbix from a host prototype by low-level discovery. Discovered hosts are only pulled from '
+            'Zabbix; changes made in NetBox are never pushed.'
+        ),
+    )
     host_template = models.ForeignKey(
         to='netbox_zabbix.ZabbixHostTemplate',
         on_delete=models.SET_NULL,
@@ -232,9 +241,10 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
     def pending_changes_q(cls):
         """
         Q object matching hosts which have been modified in NetBox (directly, or via one of their interfaces, SNMP
-        settings or macros) since they were last synchronized with Zabbix.
+        settings or macros) since they were last synchronized with Zabbix. Discovered hosts are never pushed, so they
+        never have pending changes.
         """
-        return (
+        return Q(discovered=False) & (
             Q(last_synced__isnull=True)
             | Q(last_updated__gt=F('last_synced'))
             | Q(interfaces__last_updated__gt=F('last_synced'))

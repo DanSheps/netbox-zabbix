@@ -42,7 +42,7 @@ __all__ = (
 class ZabbixHostMacroListView(ObjectListView):
     queryset = ZabbixHostMacro.objects.select_related('host', 'rule')
     filterset = filtersets.ZabbixHostMacroFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixHostMacroFilterForm
     table = tables.ZabbixHostMacroTable
     action_buttons = ('add',)
 
@@ -87,7 +87,7 @@ class ZabbixHostMacrosListView(ObjectChildrenView):
     child_model = ZabbixHostMacro
     table = tables.ZabbixHostMacroTable
     filterset = filtersets.ZabbixHostMacroFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixHostMacroFilterForm
     actions = ObjectChildrenView.actions
     tab = ViewTab(
         label=_('Macros'),
@@ -110,7 +110,7 @@ class ZabbixRuleListView(ObjectListView):
         host_count=Count('matches__host', distinct=True)
     )
     filterset = filtersets.ZabbixRuleFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixRuleFilterForm
     table = tables.ZabbixRuleTable
     action_buttons = ('add',)
 

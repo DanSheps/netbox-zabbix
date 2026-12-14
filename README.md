@@ -147,6 +147,9 @@ The **Sync Zabbix** system job runs every `sync_interval` minutes against every 
 Conflict handling:
 
 * A host modified in NetBox since its last sync is pushed (NetBox wins); otherwise Zabbix is authoritative.
+* Discovered hosts (created in Zabbix from a host prototype by low-level discovery, shown as **Discovered** on the host)
+  are pull-only: they are never pushed, NetBox changes to them are overwritten on the next pull, deleting them in NetBox
+  does not delete them from Zabbix, and host/interface templates and rules do not modify them.
 * Objects deleted in Zabbix are deleted from NetBox on the next pull.
 * Deleting a Zabbix Host, Host Interface or Host Macro in NetBox deletes it from Zabbix (via a background job).
 * SNMPv3 passphrases are only overwritten in NetBox when Zabbix returns them.
@@ -154,6 +157,16 @@ Conflict handling:
 Manual sync jobs can be queued from the **Sync** button on each list view; on the host and interface template
 lists it applies the templates, and on the rule list it applies all rules, then pushes the resulting changes. `manage.py testsync` runs the full
 synchronization immediately (also when `DEBUG` is enabled, where the scheduled job is skipped).
+
+`manage.py zabbixsync [type ...]` runs individual manual sync jobs and waits for them to complete. Valid types are
+`proxy-groups`, `proxies`, `templates`, `host-groups`, `hosts` and `interfaces`; with no type, all are run in that
+order. Options:
+
+* `--background`: enqueue the jobs for the background worker and exit without waiting. When more than one sync is
+  selected, each job is scheduled one minute after the previous.
+* `--user USERNAME`: user to run as (and to attribute changes to). Defaults to the NetBox user matching the current OS
+  user, falling back to the first superuser.
+* `-v 0|1|2`: job log output (none, info, debug) when running in the foreground.
 
 # Upgrading
 

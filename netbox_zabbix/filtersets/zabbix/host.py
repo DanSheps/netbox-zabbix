@@ -1,12 +1,18 @@
 import django_filters
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
 from django.utils.translation import gettext as _
 
 from ipam.models import IPAddress
 from netbox.filtersets import PrimaryModelFilterSet, NetBoxModelFilterSet
+from netbox_zabbix.constants import ZABBIX_ASSIGNMENT_MODELS
 from netbox_zabbix.choices import (
     ZabbixHostInterfaceConnectionChoices,
+    ZabbixHostInterfaceSNMPAuthProtocolChoices,
+    ZabbixHostInterfaceSNMPPrivacyProtocolChoices,
+    ZabbixHostInterfaceSNMPSecurityChoices,
+    ZabbixHostInterfaceSNMPVersionChoices,
     ZabbixHostInterfaceTypeChoices,
     ZabbixHostMacroTypeChoices,
     ZabbixHostStatusChoices,
@@ -64,6 +70,8 @@ class ZabbixHostGroupFilterSet(PrimaryModelFilterSet):
             'id',
             'q',
             'zid',
+            'name',
+            'description',
             'server_id',
             'server',
         ]
@@ -72,7 +80,7 @@ class ZabbixHostGroupFilterSet(PrimaryModelFilterSet):
         if not value.strip():
             return queryset
 
-        qs_filter = Q(name__icontains=value)
+        qs_filter = Q(name__icontains=value) | Q(description__icontains=value)
 
         return queryset.filter(qs_filter)
 
@@ -173,6 +181,11 @@ class ZabbixHostFilterSet(PrimaryModelFilterSet):
         label=_('Rule (ID)'),
     )
     assigned_object_type = ContentTypeFilter()
+    assigned_object_type_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=ContentType.objects.filter(ZABBIX_ASSIGNMENT_MODELS),
+        field_name='assigned_object_type',
+        label=_('Assigned Object Type (ID)'),
+    )
     pending = django_filters.BooleanFilter(
         method='filter_pending',
         label=_('Has pending changes'),
@@ -188,6 +201,7 @@ class ZabbixHostFilterSet(PrimaryModelFilterSet):
             'assigned_object_type',
             'assigned_object_id',
             'last_synced',
+            'discovered',
             'group_id',
             'group_zid',
             'group',
@@ -251,6 +265,12 @@ class ZabbixHostInterfaceFilterSet(PrimaryModelFilterSet):
         field_name='interface_template',
         queryset=ZabbixInterfaceTemplate.objects.all(),
         label=_('Interface Template (ID)'),
+    )
+    type = django_filters.MultipleChoiceFilter(
+        choices=ZabbixHostInterfaceTypeChoices,
+    )
+    connection = django_filters.MultipleChoiceFilter(
+        choices=ZabbixHostInterfaceConnectionChoices,
     )
 
     class Meta:
@@ -326,10 +346,42 @@ class ZabbixHostInterfaceSNMPFilterSet(NetBoxModelFilterSet):
         to_field_name="zid",
         label=_("Host Interface (Zabbix ID)"),
     )
+    host_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='interface__host',
+        queryset=ZabbixHost.objects.all(),
+        label=_('Host (ID)'),
+    )
+    server_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='interface__host__server',
+        queryset=ZabbixServer.objects.all(),
+        label=_('Server (ID)'),
+    )
+    version = django_filters.MultipleChoiceFilter(
+        choices=ZabbixHostInterfaceSNMPVersionChoices,
+    )
+    security_level = django_filters.MultipleChoiceFilter(
+        choices=ZabbixHostInterfaceSNMPSecurityChoices,
+    )
+    auth_protocol = django_filters.MultipleChoiceFilter(
+        choices=ZabbixHostInterfaceSNMPAuthProtocolChoices,
+    )
+    priv_protocol = django_filters.MultipleChoiceFilter(
+        choices=ZabbixHostInterfaceSNMPPrivacyProtocolChoices,
+    )
 
     class Meta:
         model = ZabbixHostInterfaceSNMP
-        fields = ['id', 'q', 'version', 'bulk', 'security_level']
+        fields = ['id', 'q', 'version', 'bulk', 'max_repetitions', 'context_name', 'security_name', 'security_level']
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(
+            Q(interface__dns__icontains=value)
+            | Q(interface__ip__address__istartswith=value)
+            | Q(context_name__icontains=value)
+            | Q(security_name__icontains=value)
+        )
 
 
 def _criteria_filters():
@@ -408,6 +460,9 @@ class ZabbixInterfaceTemplateFilterSet(MatchCriteriaFilterSetMixin, PrimaryModel
     )
     connection = django_filters.MultipleChoiceFilter(
         choices=ZabbixHostInterfaceConnectionChoices,
+    )
+    snmp_version = django_filters.MultipleChoiceFilter(
+        choices=ZabbixHostInterfaceSNMPVersionChoices,
     )
 
     class Meta:

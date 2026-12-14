@@ -53,7 +53,7 @@ class ZabbixServerListView(ObjectListView):
     queryset = ZabbixServer.objects.all()
 
     filterset = filtersets.ZabbixServerFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixServerFilterForm
     table = tables.ZabbixServerTable
     action_buttons = ("add",)
 
@@ -150,7 +150,7 @@ class ZabbixProxyGroupListView(ObjectListView):
     queryset = ZabbixProxyGroup.objects.all()
 
     filterset = filtersets.ZabbixProxyGroupFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixProxyGroupFilterForm
     table = tables.ZabbixProxyGroupTable
     action_buttons = ("add",)
 
@@ -247,7 +247,7 @@ class ZabbixProxyListView(ObjectListView):
     queryset = ZabbixProxy.objects.all()
 
     filterset = filtersets.ZabbixProxyFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixProxyFilterForm
     table = tables.ZabbixProxyTable
     action_buttons = ("add",)
 

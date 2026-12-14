@@ -31,12 +31,7 @@ def populate_host_template_server(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dcim', '0251_fix_ltree_cascade_triggers'),
-        ('extras', '0145_taggeditem_object_id_bigint'),
         ('netbox_zabbix', '0005_sync_fixes'),
-        ('tenancy', '0027_fix_ltree_cascade_triggers'),
-        ('users', '0016_default_ordering_indexes'),
-        ('virtualization', '0060_consolidate_unique_constraints'),
     ]
 
     operations = [

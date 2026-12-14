@@ -24,6 +24,11 @@ class ZabbixServerFilterSet(PrimaryModelFilterSet):
         fields = [
             'id',
             'q',
+            'name',
+            'api_url',
+            'enabled',
+            'validate_certificates',
+            'description',
         ]
 
     def search(self, queryset, name, value):
@@ -31,6 +36,8 @@ class ZabbixServerFilterSet(PrimaryModelFilterSet):
             return queryset
 
         qs_filter = Q(name__icontains=value)
+        qs_filter |= Q(api_url__icontains=value)
+        qs_filter |= Q(description__icontains=value)
 
         return queryset.filter(qs_filter)
 
@@ -55,9 +62,16 @@ class ZabbixProxyGroupFilterSet(PrimaryModelFilterSet):
             'id',
             'q',
             'zid',
+            'name',
+            'description',
             'server_id',
             'server',
         ]
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))
 
 
 @register_filterset
@@ -97,9 +111,16 @@ class ZabbixProxyFilterSet(PrimaryModelFilterSet):
             'id',
             'q',
             'zid',
+            'name',
+            'description',
             'group_id',
             'group_zid',
             'group',
             'server_id',
             'server',
         ]
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(Q(name__icontains=value) | Q(description__icontains=value))

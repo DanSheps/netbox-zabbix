@@ -212,17 +212,11 @@ class ZabbixHostForm(PrimaryModelForm):
 
         # Handle object assignment
         selected_objects = [
-            field
-            for field in ('device', 'virtual_machine', 'vdc', 'vc')
-            if self.cleaned_data.get(field)
+            field for field in ('device', 'virtual_machine', 'vdc', 'vc') if self.cleaned_data.get(field)
         ]
         if len(selected_objects) > 1:
             raise forms.ValidationError(
-                {
-                    selected_objects[1]: _(
-                        "A Zabbix Host can only be assigned to a single object."
-                    )
-                }
+                {selected_objects[1]: _("A Zabbix Host can only be assigned to a single object.")}
             )
         if not selected_objects:
             raise forms.ValidationError(
@@ -234,14 +228,17 @@ class ZabbixHostForm(PrimaryModelForm):
         self.instance.assigned_object = assigned_object
 
         server = self.cleaned_data.get('server')
-        if server and ZabbixHost.objects.filter(
-            server=server,
-            assigned_object_type=ContentType.objects.get_for_model(assigned_object),
-            assigned_object_id=assigned_object.pk,
-        ).exclude(pk=self.instance.pk).exists():
-            raise forms.ValidationError(
-                {field: _("A Zabbix Host for this object already exists on this server.")}
+        if (
+            server
+            and ZabbixHost.objects.filter(
+                server=server,
+                assigned_object_type=ContentType.objects.get_for_model(assigned_object),
+                assigned_object_id=assigned_object.pk,
             )
+            .exclude(pk=self.instance.pk)
+            .exists()
+        ):
+            raise forms.ValidationError({field: _("A Zabbix Host for this object already exists on this server.")})
 
         if server:
             errors = {}
@@ -331,7 +328,6 @@ class ZabbixHostInterfaceSNMPForm(NetBoxModelForm):
         required=True,
         selector=True,
         label=_('Zabbix Host Interface'),
-        disabled=True,
     )
 
     fieldsets = (
@@ -379,6 +375,13 @@ class ZabbixHostInterfaceSNMPForm(NetBoxModelForm):
             'priv_passphrase': forms.PasswordInput(render_value=True),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # SNMP settings cannot be moved to another interface; submitted values for disabled fields are ignored
+        # if self.instance.interface_id:
+        self.fields['interface'].widget.attrs['readonly'] = True
+        self.fields['interface'].disabled = True
+
 
 MATCH_CRITERIA_FIELDS = (
     'regions',
@@ -401,6 +404,7 @@ class MatchCriteriaFormMixin(forms.Form):
     """
     Matching criteria fields shared by host and interface templates.
     """
+
     regions = DynamicModelMultipleChoiceField(
         queryset=Region.objects.all(),
         required=False,

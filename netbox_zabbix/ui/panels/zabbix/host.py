@@ -37,6 +37,7 @@ class ZabbixHostPanel(ZabbixIDPanel, panels.ObjectAttributesPanel):
     templates = attrs.RelatedObjectListAttr('templates', linkify=True)
     host_template = attrs.RelatedObjectAttr('host_template', linkify=True)
     last_synced = attrs.DateTimeAttr('last_synced')
+    discovered = attrs.BooleanAttr('discovered')
     has_pending_changes = attrs.BooleanAttr('has_pending_changes', label=_('Pending changes'))
     description = attrs.TextAttr('description')
 

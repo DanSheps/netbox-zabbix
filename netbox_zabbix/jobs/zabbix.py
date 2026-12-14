@@ -23,6 +23,7 @@ from netbox_zabbix.choices.zabbix import (
     ZabbixHostMacroTypeChoices,
     ZabbixHostStatusChoices,
 )
+from netbox_zabbix.constants import ZABBIX_HOST_FLAG_DISCOVERED
 from netbox_zabbix.jobs.common import get_zabbix_api, has_changes, job_event_tracking, pulling
 from netbox_zabbix.jobs.mixins import JobInstanceMixin
 from netbox_zabbix.jobs.sync_push import PushZabbixHostsMixin
@@ -45,6 +46,7 @@ __all__ = (
     'ManualSyncZabbixHostGroups',
     'ManualSyncZabbixTemplates',
     'ManualSyncZabbixHost',
+    'ManualSyncZabbixHostInterfaces',
     'SystemSyncZabbixProxyGroups',
     'SystemSyncZabbixProxies',
     'SystemSyncZabbixHostGroups',
@@ -284,6 +286,8 @@ class SyncZabbixSyncMixin:
 
         if status := ZabbixHostStatusChoices.from_zabbix(entry.get('status')):
             item.status = status
+        if 'flags' in entry:
+            item.discovered = str(entry.get('flags')) == ZABBIX_HOST_FLAG_DISCOVERED
         self.set_description(item, entry)
 
         item.proxy = None
@@ -443,7 +447,8 @@ class SyncZabbixSyncMixin:
     def pull_hosts(self, servers=None):
         """
         Pull hosts, their interfaces and their macros. Hosts with pending changes in NetBox (see
-        ZabbixHost.pending_changes_q) are not modified; they are pushed to Zabbix instead.
+        ZabbixHost.pending_changes_q) are not modified; they are pushed to Zabbix instead. Discovered hosts never have
+        pending changes, so they are always overwritten with the state in Zabbix.
         """
         scope_servers, single = self.resolve_scope(ZabbixHost)
         for server in self.get_servers(scope_servers or servers):
@@ -500,6 +505,30 @@ class SyncZabbixSyncMixin:
                 synced = synced.filter(pk=single.pk)
             synced.update(last_synced=timezone.now())
 
+    def pull_interfaces(self, servers=None):
+        """
+        Pull host interfaces only. Interfaces of hosts with pending changes in NetBox are not modified.
+        """
+        for server in self.get_servers(servers):
+            try:
+                interfaces = self.fetch(get_zabbix_api(server), ZabbixHostInterface)
+            except Exception as e:
+                self.log.error(f'Failed to fetch host interfaces from Zabbix server {server}: {e}')
+                continue
+
+            pending = set(
+                ZabbixHost.objects.filter(server=server)
+                .filter(ZabbixHost.pending_changes_q())
+                .values_list('pk', flat=True)
+            )
+            self.sync_entries(
+                ZabbixHostInterface,
+                server,
+                interfaces,
+                skip=lambda interface: interface.host_id in pending,
+                delete_scope=ZabbixHostInterface.objects.filter(host__server=server).exclude(host_id__in=pending),
+            )
+
 
 #
 # Manual sync jobs
@@ -554,6 +583,16 @@ class ManualSyncZabbixHost(PushZabbixHostsMixin, SyncZabbixSyncMixin, JobInstanc
         with job_event_tracking(self.job):
             self.push_hosts()
             self.pull_hosts()
+
+
+class ManualSyncZabbixHostInterfaces(SyncZabbixSyncMixin, JobInstanceMixin, JobRunner):
+    class Meta:
+        name = 'Manual Sync Zabbix Host Interfaces'
+        description = 'Manually synchronize Zabbix Host Interfaces from Zabbix servers'
+
+    def run(self, *args, **kwargs):
+        with job_event_tracking(self.job):
+            self.pull_interfaces()
 
 
 #

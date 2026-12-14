@@ -159,6 +159,7 @@ class ZabbixHostSerializer(PrimaryModelSerializer):
             'assigned_object',
             'host_template',
             'last_synced',
+            'discovered',
             'has_pending_changes',
             'description',
             'owner',
@@ -169,7 +170,7 @@ class ZabbixHostSerializer(PrimaryModelSerializer):
             'last_updated',
         )
         brief_fields = ('id', 'url', 'display', 'zid')
-        read_only_fields = ('zid', 'last_synced')
+        read_only_fields = ('zid', 'last_synced', 'discovered')
 
 
 class ZabbixHostInterfaceSerializer(PrimaryModelSerializer):

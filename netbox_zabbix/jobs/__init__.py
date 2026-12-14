@@ -18,6 +18,7 @@ __all__ = (
     'ManualSyncZabbixHostGroups',
     'ManualSyncZabbixTemplates',
     'ManualSyncZabbixHost',
+    'ManualSyncZabbixHostInterfaces',
     'SystemSyncZabbix',
     'SystemSyncZabbixProxyGroups',
     'SystemSyncZabbixProxies',

@@ -3,7 +3,7 @@ Jobs which push hosts defined in NetBox to Zabbix.
 
 The ZabbixHost, ZabbixHostInterface, ZabbixHostInterfaceSNMP and ZabbixHostMacro models are the source of truth for the
 push: any host modified in NetBox since it was last synchronized (see ZabbixHost.pending_changes_q) is created or updated
-in Zabbix.
+in Zabbix. Discovered hosts (created in Zabbix from a host prototype) are never pushed; they are only pulled.
 """
 import logging
 from collections import defaultdict
@@ -22,6 +22,7 @@ from netbox_zabbix.choices.zabbix import (
     ZabbixHostMacroTypeChoices,
     ZabbixHostStatusChoices,
 )
+from netbox_zabbix.constants import ZABBIX_HOST_FLAG_DISCOVERED
 from netbox_zabbix.jobs.common import get_zabbix_api, pop_deferred_deletions
 from netbox_zabbix.jobs.mixins import JobInstanceMixin
 from netbox_zabbix.models import (
@@ -85,10 +86,10 @@ class PushZabbixHostsMixin:
     def get_pending_hosts(self, servers=None, force=None):
         """
         Return hosts to push, grouped by server. If `force` is a ZabbixHost, only that host is pushed, regardless of
-        whether it has pending changes.
+        whether it has pending changes. Discovered hosts are never pushed.
         """
         if force is not None:
-            queryset = ZabbixHost.objects.filter(pk=force.pk)
+            queryset = ZabbixHost.objects.filter(pk=force.pk, discovered=False)
         else:
             queryset = ZabbixHost.objects.filter(ZabbixHost.pending_changes_q()).distinct()
             if servers is not None:
@@ -124,7 +125,7 @@ class PushZabbixHostsMixin:
 
         if hosts is not None:
             grouped = defaultdict(list)
-            for host in ZabbixHost.objects.filter(pk__in=[h.pk for h in hosts]).select_related(
+            for host in ZabbixHost.objects.filter(pk__in=[h.pk for h in hosts], discovered=False).select_related(
                 'server', 'proxy', 'proxy_group'
             ):
                 grouped[host.server].append(host)
@@ -243,6 +244,9 @@ class PushZabbixHostsMixin:
     #
 
     def push_host(self, api, host):
+        if host.discovered:
+            self.log.info(f'{host} is a discovered host; not pushing to Zabbix')
+            return
         if host.assigned_object is None:
             self.log.warning(f'{host} has no assigned object; skipping')
             return
@@ -252,11 +256,15 @@ class PushZabbixHostsMixin:
 
         if host.zid is None:
             # Adopt an existing Zabbix host with the same name rather than failing to create a duplicate
-            existing = api.host.get(filter={'host': data['host']}, output=['hostid'])
+            existing = api.host.get(filter={'host': data['host']}, output=['hostid', 'flags'])
             if existing:
                 host.zid = int(existing[0]['hostid'])
-                ZabbixHost.objects.filter(pk=host.pk).update(zid=host.zid)
+                host.discovered = str(existing[0].get('flags')) == ZABBIX_HOST_FLAG_DISCOVERED
+                ZabbixHost.objects.filter(pk=host.pk).update(zid=host.zid, discovered=host.discovered)
                 self.log.info(f'Linked {host} to existing Zabbix host {host.zid}')
+                if host.discovered:
+                    self.log.info(f'{host} is a discovered host; not pushing to Zabbix')
+                    return
 
         if host.zid is None:
             payloads = [self.build_interface(interface) for interface in interfaces]

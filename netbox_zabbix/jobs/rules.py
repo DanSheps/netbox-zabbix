@@ -250,7 +250,8 @@ class ApplyZabbixRulesMixin:
             target = _follow(obj, path)
             if target is None or not hasattr(target, 'zabbix_hosts'):
                 continue
-            queryset = target.zabbix_hosts.filter(server__enabled=True).select_related('server')
+            # Discovered hosts are managed by Zabbix low-level discovery and are never pushed
+            queryset = target.zabbix_hosts.filter(server__enabled=True, discovered=False).select_related('server')
             if rule.server_id:
                 queryset = queryset.filter(server_id=rule.server_id)
             for host in queryset:

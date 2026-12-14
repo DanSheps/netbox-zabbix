@@ -34,7 +34,7 @@ class ZabbixTemplateFilterSet(PrimaryModelFilterSet):
         field_name="host_templates__name",
         queryset=ZabbixHostTemplate.objects.all(),
         to_field_name="name",
-        label=_('Host Template (ID)'),
+        label=_('Host Template (Name)'),
     )
     rule_id = django_filters.ModelMultipleChoiceFilter(
         field_name='rules',
@@ -48,6 +48,8 @@ class ZabbixTemplateFilterSet(PrimaryModelFilterSet):
             'id',
             'q',
             'zid',
+            'name',
+            'description',
             'server_id',
             'server',
         ]
@@ -56,6 +58,6 @@ class ZabbixTemplateFilterSet(PrimaryModelFilterSet):
         if not value.strip():
             return queryset
 
-        qs_filter = Q(name__icontains=value)
+        qs_filter = Q(name__icontains=value) | Q(description__icontains=value)
 
         return queryset.filter(qs_filter)

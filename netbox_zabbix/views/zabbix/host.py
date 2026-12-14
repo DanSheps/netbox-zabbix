@@ -34,9 +34,6 @@ from utilities.views import (
 )
 
 from netbox_zabbix.models import (
-    ZabbixServer,
-    ZabbixProxyGroup,
-    ZabbixProxy,
     ZabbixHostGroup,
     ZabbixTemplate,
     ZabbixHost,
@@ -75,7 +72,7 @@ class ZabbixHostGroupListView(ObjectListView):
     queryset = ZabbixHostGroup.objects.all()
 
     filterset = filtersets.ZabbixHostGroupFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixHostGroupFilterForm
     table = tables.ZabbixHostGroupTable
     action_buttons = ("add",)
 
@@ -105,9 +102,7 @@ class ZabbixHostGroupHostsListView(ObjectChildrenView):
     actions = ObjectChildrenView.actions
     tab = ViewTab(
         label='Hosts',
-        badge=lambda obj: ZabbixHostGroupHostsListView.child_model.objects.filter(
-            groups=obj
-        ).count(),
+        badge=lambda obj: ZabbixHostGroupHostsListView.child_model.objects.filter(groups=obj).count(),
     )
 
     def get_children(self, request, parent):
@@ -153,7 +148,7 @@ class ZabbixHostListView(ObjectListView):
     queryset = ZabbixHost.objects.all()
 
     filterset = filtersets.ZabbixHostFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixHostFilterForm
     table = tables.ZabbixHostTable
     action_buttons = ("add",)
 
@@ -183,9 +178,7 @@ class ZabbixHostInterfacesListView(ObjectChildrenView):
     actions = ObjectChildrenView.actions
     tab = ViewTab(
         label='Interfaces',
-        badge=lambda obj: ZabbixHostInterfacesListView.child_model.objects.filter(
-            host=obj
-        ).count(),
+        badge=lambda obj: ZabbixHostInterfacesListView.child_model.objects.filter(host=obj).count(),
     )
 
     def get_children(self, request, parent):
@@ -230,7 +223,7 @@ class ZabbixHostInterfaceListView(ObjectListView):
     queryset = ZabbixHostInterface.objects.all()
 
     filterset = filtersets.ZabbixHostInterfaceFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixHostInterfaceFilterForm
     table = tables.ZabbixHostInterfaceTable
     action_buttons = ("add",)
 
@@ -244,9 +237,7 @@ class ZabbixHostInterfaceView(ObjectView):
             ZabbixHostInterfacePanel(),
             ZabbixHostSNMPInterfacePanel(
                 accessor='object.snmp',
-                actions=(
-                    AddOrEditInterface(parent=lambda ctx: ctx['parent_interface']),
-                ),
+                actions=(AddOrEditInterface(parent=lambda ctx: ctx['parent_interface']),),
             ),
             CustomFieldsPanel(),
             TagsPanel(),
@@ -302,7 +293,7 @@ class ZabbixManagedHostTemplateListView(ObjectListView):
     queryset = ZabbixHostTemplate.objects.annotate(host_count=Count('hosts', distinct=True))
 
     filterset = filtersets.ZabbixHostTemplateFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixHostTemplateFilterForm
     table = tables.ZabbixManagedHostTemplateTable
     action_buttons = ("add",)
 
@@ -364,7 +355,7 @@ class ZabbixInterfaceTemplateListView(ObjectListView):
     queryset = ZabbixInterfaceTemplate.objects.annotate(interface_count=Count('interfaces', distinct=True))
 
     filterset = filtersets.ZabbixInterfaceTemplateFilterSet
-    filterset_form = None
+    filterset_form = forms.ZabbixInterfaceTemplateFilterForm
     table = tables.ZabbixInterfaceTemplateTable
     action_buttons = ("add",)
 

@@ -10,10 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('contenttypes', '0002_remove_content_type_name'),
-        ('extras', '0145_taggeditem_object_id_bigint'),
         ('netbox_zabbix', '0006_templates'),
-        ('users', '0016_default_ordering_indexes'),
     ]
 
     operations = [

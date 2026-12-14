@@ -87,6 +87,9 @@ class ZabbixHostTable(ZabbixMixin, PrimaryModelTable):
     last_synced = columns.DateTimeColumn(
         verbose_name=_('Last synced'),
     )
+    discovered = columns.BooleanColumn(
+        verbose_name=_('Discovered'),
+    )
 
     class Meta(NetBoxTable.Meta):
         model = ZabbixHost
@@ -106,6 +109,7 @@ class ZabbixHostTable(ZabbixMixin, PrimaryModelTable):
             'proxy_group',
             'host_template',
             'last_synced',
+            'discovered',
             'description',
             'owner',
             'tags',

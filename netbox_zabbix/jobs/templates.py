@@ -146,11 +146,11 @@ class ApplyZabbixTemplatesMixin:
             host = hosts.get(key)
             if host is None:
                 self.create_host(server, obj, matched)
-            else:
+            elif not host.discovered:
                 self.reconcile_host(host, matched)
 
         for key, host in hosts.items():
-            if key not in matches and host.host_template_id in active:
+            if key not in matches and host.host_template_id in active and not host.discovered:
                 self.log.info(f'Deleting {host}: it no longer matches host template {host.host_template_id}')
                 host.snapshot()
                 host.delete()
@@ -206,7 +206,8 @@ class ApplyZabbixTemplatesMixin:
         active = {template.pk for template in interface_templates}
         matches = self.get_matches(interface_templates)
 
-        hosts = ZabbixHost.objects.filter(server__in=servers).prefetch_related('interfaces__snmp')
+        # Discovered hosts are managed by Zabbix low-level discovery and are never pushed
+        hosts = ZabbixHost.objects.filter(server__in=servers, discovered=False).prefetch_related('interfaces__snmp')
         for host in hosts:
             obj, matched = matches.get((host.assigned_object_type_id, host.assigned_object_id), (None, []))
             interfaces = list(host.interfaces.all())
