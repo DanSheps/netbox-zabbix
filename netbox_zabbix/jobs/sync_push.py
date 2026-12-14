@@ -5,6 +5,7 @@ The ZabbixHost, ZabbixHostInterface, ZabbixHostInterfaceSNMP and ZabbixHostMacro
 push: any host modified in NetBox since it was last synchronized (see ZabbixHost.pending_changes_q) is created or updated
 in Zabbix. Discovered hosts (created in Zabbix from a host prototype) are never pushed; they are only pulled.
 """
+
 import logging
 from collections import defaultdict
 
@@ -224,11 +225,13 @@ class PushZabbixHostsMixin:
             return details
 
         level = snmp.security_level or ZabbixHostInterfaceSNMPSecurityChoices.NANP
-        details.update({
-            'securityname': snmp.security_name or '',
-            'contextname': snmp.context_name or '',
-            'securitylevel': ZabbixHostInterfaceSNMPSecurityChoices.to_zabbix(level),
-        })
+        details.update(
+            {
+                'securityname': snmp.security_name or '',
+                'contextname': snmp.context_name or '',
+                'securitylevel': ZabbixHostInterfaceSNMPSecurityChoices.to_zabbix(level),
+            }
+        )
         if level != ZabbixHostInterfaceSNMPSecurityChoices.NANP:
             details['authprotocol'] = ZabbixHostInterfaceSNMPAuthProtocolChoices.to_zabbix(snmp.auth_protocol)
             if snmp.auth_passphrase:
@@ -243,7 +246,7 @@ class PushZabbixHostsMixin:
     # Push
     #
 
-    def push_host(self, api, host):
+    def push_host(self, api, host: ZabbixHost):
         if host.discovered:
             self.log.info(f'{host} is a discovered host; not pushing to Zabbix')
             return
@@ -302,8 +305,7 @@ class PushZabbixHostsMixin:
         if not macros:
             return
         remote = {
-            int(entry['hostmacroid']): entry
-            for entry in api.usermacro.get(hostids=[str(host.zid)], output='extend')
+            int(entry['hostmacroid']): entry for entry in api.usermacro.get(hostids=[str(host.zid)], output='extend')
         }
         by_name = {entry['macro']: entry for entry in remote.values()}
         for macro in macros:
@@ -365,6 +367,8 @@ class DeleteZabbixObject(JobRunner):
 
         server = ZabbixServer.objects.filter(pk=server_id).first()
         if server is None or not server.enabled:
-            self.logger.info(f'Zabbix server {server_id} no longer exists or is disabled; not deleting {api_name} {zid}')
+            self.logger.info(
+                f'Zabbix server {server_id} no longer exists or is disabled; not deleting {api_name} {zid}'
+            )
             return
         delete_zabbix_object(server, api_name, zid, self.logger)
