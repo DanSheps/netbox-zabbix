@@ -261,6 +261,46 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
             return True
         return ZabbixHost.objects.filter(pk=self.pk).filter(self.pending_changes_q()).exists()
 
+    @property
+    def zabbix_host(self):
+        return self
+
+    def get_sync_error(self):
+        """
+        Return the reason this host cannot be synchronized on demand, or None if it can.
+        """
+        if self.discovered:
+            return _('Discovered hosts are managed by Zabbix and are never pushed.')
+        if not self.server.enabled:
+            return _('The Zabbix server for this host is disabled.')
+        if not self.has_pending_changes:
+            return _('This host has no pending changes.')
+        return None
+
+    def get_pending_objectchanges(self):
+        """
+        Return the change records of this host, its interfaces, SNMP settings and macros made since it was last
+        synchronized with Zabbix. Discovered hosts are never pushed, so they never have pending changes.
+        """
+        from core.models import ObjectChange
+
+        if self.pk is None or self.discovered:
+            return ObjectChange.objects.none()
+        interfaces = self.interfaces.values_list('pk', flat=True)
+        objects = (
+            (ZabbixHost, [self.pk]),
+            (ZabbixHostInterface, interfaces),
+            (ZabbixHostInterfaceSNMP, ZabbixHostInterfaceSNMP.objects.filter(interface__host=self).values('pk')),
+            (ZabbixHostMacro, self.macros.values('pk')),
+        )
+        query = Q()
+        for model, pks in objects:
+            query |= Q(changed_object_type=ContentType.objects.get_for_model(model), changed_object_id__in=pks)
+        queryset = ObjectChange.objects.filter(query)
+        if self.last_synced is not None:
+            queryset = queryset.filter(time__gt=self.last_synced)
+        return queryset.order_by('-time')
+
     def clean(self):
         super().clean()
         errors = {}
@@ -375,6 +415,10 @@ class ZabbixHostInterface(JobsMixin, ZabbixID, PrimaryModel):
             return f'{self.host} ({self.type})'
         return ''
 
+    @property
+    def zabbix_host(self):
+        return self.host
+
     def clean(self):
         super().clean()
         if (
@@ -476,6 +520,10 @@ class ZabbixHostMacro(JobsMixin, ZabbixID, PrimaryModel):
 
     def __str__(self):
         return f'{self.macro}'
+
+    @property
+    def zabbix_host(self):
+        return self.host
 
     @property
     def display_value(self):
@@ -644,3 +692,7 @@ class ZabbixHostInterfaceSNMP(NetBoxModel):
 
     def get_absolute_url(self):
         return self.interface.get_absolute_url()
+
+    @property
+    def zabbix_host(self):
+        return self.interface.host

@@ -1,0 +1,6 @@
+<form action="{{ url }}" method="post" class="d-inline">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-primary"{% if sync_error %} disabled title="{{ sync_error }}"{% endif %}>
+        <i class="mdi mdi-sync" aria-hidden="true"></i> {{ label }}
+    </button>
+</form>

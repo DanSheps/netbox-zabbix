@@ -33,17 +33,11 @@ class ZabbixHostInterfaceViewSet(ZabbixHostSyncMixin, NetBoxModelViewSet):
     queryset = ZabbixHostInterface.objects.all()
     serializer_class = ZabbixHostInterfaceSerializer
 
-    def get_zabbix_host(self, obj):
-        return obj.host
-
 
 class ZabbixHostInterfaceSNMPViewSet(ZabbixHostSyncMixin, NetBoxModelViewSet):
     filterset_class = ZabbixHostInterfaceSNMPFilterSet
     queryset = ZabbixHostInterfaceSNMP.objects.all()
     serializer_class = ZabbixHostInterfaceSNMPSerializer
-
-    def get_zabbix_host(self, obj):
-        return obj.interface.host
 
 
 class ZabbixHostTemplateViewSet(NetBoxModelViewSet):

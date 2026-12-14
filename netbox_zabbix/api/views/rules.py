@@ -16,9 +16,6 @@ class ZabbixHostMacroViewSet(ZabbixHostSyncMixin, NetBoxModelViewSet):
     queryset = ZabbixHostMacro.objects.all()
     serializer_class = ZabbixHostMacroSerializer
 
-    def get_zabbix_host(self, obj):
-        return obj.host
-
 
 class ZabbixRuleViewSet(NetBoxModelViewSet):
     filterset_class = ZabbixRuleFilterSet

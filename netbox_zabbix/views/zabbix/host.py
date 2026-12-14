@@ -25,7 +25,7 @@ from netbox.ui.panels import (
 )
 from extras.ui.panels import CustomFieldsPanel, ImageAttachmentsPanel, TagsPanel
 from netbox_zabbix.ui.actions.host import AddOrEditInterface
-from netbox_zabbix.ui.actions.sync import SyncObject
+from netbox_zabbix.ui.actions.sync import SyncHost, SyncObject
 from utilities.permissions import get_permission_for_model
 from utilities.views import (
     register_model_view,
@@ -166,7 +166,7 @@ class ZabbixHostView(ObjectView):
         ],
         right_panels=[],
     )
-    actions = (SyncObject,) + ObjectView.actions
+    actions = (SyncHost,) + ObjectView.actions
 
 
 @register_model_view(ZabbixHost, name='interfaces')
@@ -246,6 +246,7 @@ class ZabbixHostInterfaceView(ObjectView):
         ],
         right_panels=[],
     )
+    actions = (SyncHost,) + ObjectView.actions
 
 
 @register_model_view(ZabbixHostInterface, name="add", detail=False)

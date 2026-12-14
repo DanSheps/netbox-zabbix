@@ -16,7 +16,7 @@ from utilities.views import ViewTab, register_model_view
 
 from netbox_zabbix import filtersets, forms, tables
 from netbox_zabbix.models import ZabbixHost, ZabbixHostMacro, ZabbixRule
-from netbox_zabbix.ui.actions.sync import SyncObject
+from netbox_zabbix.ui.actions.sync import SyncHost, SyncObject
 from netbox_zabbix.ui.panels.zabbix.rules import ZabbixHostMacroPanel, ZabbixRuleMacroPanel, ZabbixRulePanel
 
 __all__ = (
@@ -60,6 +60,7 @@ class ZabbixHostMacroView(ObjectView):
         ],
         right_panels=[],
     )
+    actions = (SyncHost,) + ObjectView.actions
 
 
 @register_model_view(ZabbixHostMacro, name='add', detail=False)
