@@ -150,7 +150,7 @@ def handle_rule_deleted(sender, instance, origin=None, **kwargs):
 
     engine = ApplyZabbixRulesMixin()
     affected = set()
-    for match in engine.get_matches(rule=instance):
+    for match in engine.get_rule_matches(rule=instance):
         affected |= engine.retire_match(match)
     if affected:
         transaction.on_commit(ManualPushZabbixHosts.enqueue)

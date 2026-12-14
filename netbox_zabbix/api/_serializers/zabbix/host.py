@@ -1,4 +1,5 @@
 from django.contrib.contenttypes.models import ContentType
+from django.utils.translation import gettext as _
 from rest_framework import serializers
 
 from dcim.api.serializers_.devicetypes import DeviceTypeSerializer
@@ -67,7 +68,32 @@ class ZabbixHostGroupSerializer(PrimaryModelSerializer):
         brief_fields = ('id', 'url', 'display', 'name')
 
 
-class ZabbixHostTemplateSerializer(PrimaryModelSerializer):
+class ServerRelationshipsValidationMixin:
+
+    def validate(self, data):
+        server = data.get('server', getattr(self.instance, 'server', None))
+        relationships = {}
+        for field in ('templates', 'groups'):
+            relationships[field] = data.get(field)
+            if relationships[field] is None:
+                relationships[field] = list(getattr(self.instance, field).all()) if self.instance else []
+
+        if server is None and any(relationships.values()):
+            raise serializers.ValidationError({
+                'server': _('A Zabbix server is required to apply templates or host groups.'),
+            })
+        errors = {}
+        if server is not None:
+            if any(template.server_id != server.pk for template in relationships['templates']):
+                errors['templates'] = _('All templates must belong to the selected Zabbix server.')
+            if any(group.server_id != server.pk for group in relationships['groups']):
+                errors['groups'] = _('All host groups must belong to the selected Zabbix server.')
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().validate(data)
+
+
+class ZabbixHostTemplateSerializer(ServerRelationshipsValidationMixin, PrimaryModelSerializer):
     server = ZabbixServerSerializer(nested=True)
     templates = ZabbixTemplateSerializer(many=True, nested=True, required=False)
     groups = ZabbixHostGroupSerializer(many=True, nested=True, required=False)
@@ -124,8 +150,21 @@ class ZabbixHostTemplateSerializer(PrimaryModelSerializer):
         )
         brief_fields = ('id', 'url', 'display', 'name')
 
+    def validate(self, data):
+        server = data.get('server', getattr(self.instance, 'server', None))
+        errors = {}
+        for field in ('groups', 'templates'):
+            objects = data.get(field)
+            if objects is None:
+                objects = getattr(self.instance, field).all() if self.instance else []
+            if any(obj.server_id != getattr(server, 'pk', None) for obj in objects):
+                errors[field] = 'All selected objects must belong to the selected Zabbix server.'
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().validate(data)
 
-class ZabbixHostSerializer(PrimaryModelSerializer):
+
+class ZabbixHostSerializer(ServerRelationshipsValidationMixin, PrimaryModelSerializer):
     server = ZabbixServerSerializer(nested=True)
     status = ChoiceField(choices=ZabbixHostStatusChoices, required=False)
     groups = ZabbixHostGroupSerializer(many=True, nested=True)
@@ -171,6 +210,19 @@ class ZabbixHostSerializer(PrimaryModelSerializer):
         )
         brief_fields = ('id', 'url', 'display', 'zid')
         read_only_fields = ('zid', 'last_synced', 'discovered')
+
+    def validate(self, data):
+        server = data.get('server', getattr(self.instance, 'server', None))
+        errors = {}
+        for field in ('groups', 'templates'):
+            objects = data.get(field)
+            if objects is None:
+                objects = getattr(self.instance, field).all() if self.instance else []
+            if any(obj.server_id != getattr(server, 'pk', None) for obj in objects):
+                errors[field] = 'All selected objects must belong to the selected Zabbix server.'
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().validate(data)
 
 
 class ZabbixHostInterfaceSerializer(PrimaryModelSerializer):
