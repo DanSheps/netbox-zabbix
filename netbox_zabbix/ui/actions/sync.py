@@ -10,4 +10,5 @@ class SyncObject(ObjectAction):
     name = 'sync'
     label = _('Sync')
     permissions_required = {'add', 'change', 'delete'}
+    url_kwargs = ['pk']
     template_name = 'netbox_zabbix/ui/buttons/sync.html'

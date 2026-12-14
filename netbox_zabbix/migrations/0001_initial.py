@@ -11,15 +11,7 @@ class Migration(migrations.Migration):
 
     initial = True
 
-    dependencies = [
-        ('contenttypes', '0002_remove_content_type_name'),
-        ('dcim', '0234_cablepath_nodes_index'),
-        ('extras', '0138_customfieldchoiceset_choice_colors'),
-        ('ipam', '0090_vlangroup_recompute_total_vlan_ids'),
-        ('tenancy', '0024_default_ordering_indexes'),
-        ('users', '0016_default_ordering_indexes'),
-        ('virtualization', '0056_virtualmachine_render_config_permission'),
-    ]
+    dependencies = []
 
     operations = [
         migrations.CreateModel(
@@ -27,9 +19,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -56,9 +46,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
             ],
             options={
@@ -73,9 +61,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -105,9 +91,7 @@ class Migration(migrations.Migration):
                                     ('app_label', 'dcim'),
                                     ('model', 'virtualdevicecontext'),
                                 ),
-                                models.Q(
-                                    ('app_label', 'dcim'), ('model', 'virtualchassis')
-                                ),
+                                models.Q(('app_label', 'dcim'), ('model', 'virtualchassis')),
                                 models.Q(
                                     ('app_label', 'virtualization'),
                                     ('model', 'cluster'),
@@ -136,15 +120,11 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
                 (
                     'groups',
-                    models.ManyToManyField(
-                        related_name='hosts', to='netbox_zabbix.zabbixhostgroup'
-                    ),
+                    models.ManyToManyField(related_name='hosts', to='netbox_zabbix.zabbixhostgroup'),
                 ),
             ],
             options={
@@ -159,9 +139,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -209,9 +187,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
             ],
             options={
@@ -226,9 +202,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -280,9 +254,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
             ],
             options={
@@ -297,9 +269,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -326,9 +296,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
             ],
             options={
@@ -354,9 +322,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -383,9 +349,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
             ],
             options={
@@ -422,9 +386,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -454,9 +416,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
             ],
             options={
@@ -507,9 +467,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -544,9 +502,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'tags',
-                    taggit.managers.TaggableManager(
-                        through='extras.TaggedItem', to='extras.Tag'
-                    ),
+                    taggit.managers.TaggableManager(through='extras.TaggedItem', to='extras.Tag'),
                 ),
             ],
             options={
@@ -561,9 +517,7 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     'id',
-                    models.BigAutoField(
-                        auto_created=True, primary_key=True, serialize=False
-                    ),
+                    models.BigAutoField(auto_created=True, primary_key=True, serialize=False),
                 ),
                 ('created', models.DateTimeField(auto_now_add=True, null=True)),
                 ('last_updated', models.DateTimeField(auto_now=True, null=True)),
@@ -581,27 +535,19 @@ class Migration(migrations.Migration):
                 ('managed', models.BooleanField(default=True)),
                 (
                     'cluster_groups',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='virtualization.clustergroup'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='virtualization.clustergroup'),
                 ),
                 (
                     'cluster_types',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='virtualization.clustertype'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='virtualization.clustertype'),
                 ),
                 (
                     'clusters',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='virtualization.cluster'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='virtualization.cluster'),
                 ),
                 (
                     'device_types',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='dcim.devicetype'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='dcim.devicetype'),
                 ),
                 (
                     'groups',
@@ -612,9 +558,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'locations',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='dcim.location'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='dcim.location'),
                 ),
                 (
                     'owner',
@@ -627,52 +571,36 @@ class Migration(migrations.Migration):
                 ),
                 (
                     'platforms',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='dcim.platform'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='dcim.platform'),
                 ),
                 (
                     'regions',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='dcim.region'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='dcim.region'),
                 ),
                 (
                     'roles',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='dcim.devicerole'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='dcim.devicerole'),
                 ),
                 (
                     'site_groups',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='dcim.sitegroup'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='dcim.sitegroup'),
                 ),
                 (
                     'sites',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='dcim.site'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='dcim.site'),
                 ),
                 ('tags', models.ManyToManyField(to='extras.tag')),
                 (
                     'tenant_groups',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='tenancy.tenantgroup'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='tenancy.tenantgroup'),
                 ),
                 (
                     'tenants',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='tenancy.tenant'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='tenancy.tenant'),
                 ),
                 (
                     'templates',
-                    models.ManyToManyField(
-                        related_name='host_templates', to='netbox_zabbix.zabbixtemplate'
-                    ),
+                    models.ManyToManyField(related_name='host_templates', to='netbox_zabbix.zabbixtemplate'),
                 ),
             ],
             options={
@@ -685,9 +613,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='zabbixhost',
             name='templates',
-            field=models.ManyToManyField(
-                related_name='hosts', to='netbox_zabbix.zabbixtemplate'
-            ),
+            field=models.ManyToManyField(related_name='hosts', to='netbox_zabbix.zabbixtemplate'),
         ),
         migrations.AddConstraint(
             model_name='zabbixhostinterface',
@@ -795,15 +721,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='zabbixserver',
-            constraint=models.UniqueConstraint(
-                fields=('name',), name='netbox_zabbix_zabbixserver_name_unique'
-            ),
+            constraint=models.UniqueConstraint(fields=('name',), name='netbox_zabbix_zabbixserver_name_unique'),
         ),
         migrations.AddConstraint(
             model_name='zabbixserver',
-            constraint=models.UniqueConstraint(
-                fields=('api_url',), name='netbox_zabbix_zabbixserver_api_url_unique'
-            ),
+            constraint=models.UniqueConstraint(fields=('api_url',), name='netbox_zabbix_zabbixserver_api_url_unique'),
         ),
         migrations.AddConstraint(
             model_name='zabbixproxygroup',
@@ -835,9 +757,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='zabbixhostgroup',
-            constraint=models.UniqueConstraint(
-                fields=('zid',), name='netbox_zabbix_zabbixhostgroup_server_zid_unique'
-            ),
+            constraint=models.UniqueConstraint(fields=('zid',), name='netbox_zabbix_zabbixhostgroup_server_zid_unique'),
         ),
         migrations.AddConstraint(
             model_name='zabbixhostgroup',

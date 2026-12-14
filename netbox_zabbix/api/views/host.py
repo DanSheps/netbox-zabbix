@@ -3,6 +3,7 @@ from netbox.api.viewsets import NetBoxModelViewSet
 from netbox_zabbix.api.serializers import *
 from netbox_zabbix.filtersets import *
 from netbox_zabbix.models import *
+from netbox_zabbix.api.views.mixins import ZabbixHostSyncMixin
 
 
 __all__ = (
@@ -21,22 +22,28 @@ class ZabbixHostGroupViewSet(NetBoxModelViewSet):
     serializer_class = ZabbixHostGroupSerializer
 
 
-class ZabbixHostViewSet(NetBoxModelViewSet):
+class ZabbixHostViewSet(ZabbixHostSyncMixin, NetBoxModelViewSet):
     filterset_class = ZabbixHostFilterSet
     queryset = ZabbixHost.objects.all()
     serializer_class = ZabbixHostSerializer
 
 
-class ZabbixHostInterfaceViewSet(NetBoxModelViewSet):
+class ZabbixHostInterfaceViewSet(ZabbixHostSyncMixin, NetBoxModelViewSet):
     filterset_class = ZabbixHostInterfaceFilterSet
     queryset = ZabbixHostInterface.objects.all()
     serializer_class = ZabbixHostInterfaceSerializer
 
+    def get_zabbix_host(self, obj):
+        return obj.host
 
-class ZabbixHostInterfaceSNMPViewSet(NetBoxModelViewSet):
+
+class ZabbixHostInterfaceSNMPViewSet(ZabbixHostSyncMixin, NetBoxModelViewSet):
     filterset_class = ZabbixHostInterfaceSNMPFilterSet
     queryset = ZabbixHostInterfaceSNMP.objects.all()
     serializer_class = ZabbixHostInterfaceSNMPSerializer
+
+    def get_zabbix_host(self, obj):
+        return obj.interface.host
 
 
 class ZabbixHostTemplateViewSet(NetBoxModelViewSet):

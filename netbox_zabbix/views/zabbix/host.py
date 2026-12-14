@@ -166,6 +166,7 @@ class ZabbixHostView(ObjectView):
         ],
         right_panels=[],
     )
+    actions = (SyncObject,) + ObjectView.actions
 
 
 @register_model_view(ZabbixHost, name='interfaces')

@@ -158,6 +158,17 @@ Manual sync jobs can be queued from the **Sync** button on each list view; on th
 lists it applies the templates, and on the rule list it applies all rules, then pushes the resulting changes. `manage.py testsync` runs the full
 synchronization immediately (also when `DEBUG` is enabled, where the scheduled job is skipped).
 
+A single host can be synchronized through the REST API. The host, host interface, host interface SNMP and host macro
+endpoints each provide two `POST` actions which act on the related host only:
+
+* `<endpoint>/<id>/sync/`: enqueue a sync job (push, then pull) for the host and return the job. An already enqueued
+  sync job for the host is returned instead of queuing another. Requires the change permission on the host, and the
+  host must have pending changes, not be discovered and belong to an enabled Zabbix server (otherwise `400`).
+* `<endpoint>/<id>/pending-changes/`: list the changelog entries of the host, its interfaces, SNMP settings and macros
+  recorded since the host was last synchronized.
+
+Both require the view permission on the endpoint's object type and a write-enabled token.
+
 `manage.py zabbixsync [type ...]` runs individual manual sync jobs and waits for them to complete. Valid types are
 `proxy-groups`, `proxies`, `templates`, `host-groups`, `hosts` and `interfaces`; with no type, all are run in that
 order. Options:

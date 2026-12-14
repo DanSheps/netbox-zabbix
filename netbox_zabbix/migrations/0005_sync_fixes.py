@@ -4,7 +4,6 @@ import django.db.models.deletion
 import taggit.managers
 from django.db import migrations, models
 
-
 SNMP_V3_FIELDS = (
     'context_name',
     'security_name',
@@ -31,9 +30,7 @@ def normalize_snmp(apps, schema_editor):
 
     v3 = qs.filter(version='3')
     v3.update(community=None)
-    v3.filter(models.Q(security_level__isnull=True) | models.Q(security_level='')).update(
-        security_level='noAuthNoPriv'
-    )
+    v3.filter(models.Q(security_level__isnull=True) | models.Q(security_level='')).update(security_level='noAuthNoPriv')
     v3.filter(security_level='noAuthNoPriv').update(
         auth_protocol=None, auth_passphrase=None, priv_protocol=None, priv_passphrase=None
     )
@@ -48,9 +45,10 @@ def mark_existing_hosts_synced(apps, schema_editor):
     from django.utils import timezone
 
     ZabbixHost = apps.get_model('netbox_zabbix', 'ZabbixHost')
-    ZabbixHost.objects.using(schema_editor.connection.alias).filter(
-        zid__isnull=False, last_synced__isnull=True
-    ).update(last_synced=timezone.now())
+    ZabbixHost.objects.using(schema_editor.connection.alias).filter(zid__isnull=False, last_synced__isnull=True).update(
+        last_synced=timezone.now()
+    )
+
 
 class Migration(migrations.Migration):
 
@@ -89,6 +87,7 @@ class Migration(migrations.Migration):
         ),
         migrations.RunPython(normalize_snmp, migrations.RunPython.noop),
         migrations.RunPython(mark_existing_hosts_synced, migrations.RunPython.noop),
+        migrations.RunSQL("SET CONSTRAINTS ALL IMMEDIATE;"),
         migrations.AddField(
             model_name='zabbixhost',
             name='status',
