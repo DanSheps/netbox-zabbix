@@ -118,6 +118,7 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
         to='ZabbixHostGroup',
         related_name='hosts',
         verbose_name=_('Host Groups'),
+        blank=True,
     )
     templates = models.ManyToManyField(
         to='netbox_zabbix.ZabbixTemplate',
@@ -151,12 +152,12 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
             'Zabbix; changes made in NetBox are never pushed.'
         ),
     )
-    host_template = models.ForeignKey(
-        to='netbox_zabbix.ZabbixHostTemplate',
+    host_rule = models.ForeignKey(
+        to='netbox_zabbix.ZabbixHostRule',
         on_delete=models.SET_NULL,
         related_name='hosts',
-        verbose_name=_('Host Template'),
-        help_text=_('The host template which created this host. It is deleted when it no longer matches.'),
+        verbose_name=_('Host Rule'),
+        help_text=_('The host rule which created this host. It is deleted when it no longer matches.'),
         blank=True,
         null=True,
         editable=False,
@@ -364,12 +365,12 @@ class ZabbixHostInterface(JobsMixin, ZabbixID, PrimaryModel):
         blank=True,
         null=True,
     )
-    interface_template = models.ForeignKey(
-        to='netbox_zabbix.ZabbixInterfaceTemplate',
+    interface_rule = models.ForeignKey(
+        to='netbox_zabbix.ZabbixInterfaceRule',
         on_delete=models.SET_NULL,
         related_name='interfaces',
-        verbose_name=_('Interface Template'),
-        help_text=_('The interface template which created this interface. It is deleted when it no longer matches.'),
+        verbose_name=_('Interface Rule'),
+        help_text=_('The interface rule which created this interface. It is deleted when it no longer matches.'),
         blank=True,
         null=True,
         editable=False,

@@ -38,20 +38,19 @@ from netbox_zabbix.models import (
     ZabbixTemplate,
     ZabbixHost,
     ZabbixHostInterface,
-    ZabbixHostTemplate,
+    ZabbixHostRule,
     ZabbixHostInterfaceSNMP,
-    ZabbixInterfaceTemplate,
+    ZabbixInterfaceRule,
 )
 from netbox_zabbix import filtersets, forms, tables
 from netbox_zabbix.ui import (
     ZabbixHostGroupPanel,
     ZabbixHostPanel,
     ZabbixHostInterfacePanel,
-    ZabbixManagedHostTemplatePanel,
+    ZabbixHostRulePanel,
     ZabbixHostSNMPInterfacePanel,
-    ZabbixInterfaceTemplatePanel,
-    ZabbixInterfaceTemplateSNMPPanel,
-    ZabbixMatchCriteriaPanel,
+    ZabbixInterfaceRulePanel,
+    ZabbixInterfaceRuleSNMPPanel,
 )
 
 __all__ = (
@@ -289,116 +288,108 @@ class ZabbixHostInterfaceSNMPEditView(ObjectEditView):
     form = forms.ZabbixHostInterfaceSNMPForm
 
 
-@register_model_view(ZabbixHostTemplate, name="list", path="", detail=False)
-class ZabbixManagedHostTemplateListView(ObjectListView):
+@register_model_view(ZabbixHostRule, name="list", path="", detail=False)
+class ZabbixHostRuleListView(ObjectListView):
     actions = ObjectListView.actions + (SyncObject,)
-    queryset = ZabbixHostTemplate.objects.annotate(host_count=Count('hosts', distinct=True))
-
-    filterset = filtersets.ZabbixHostTemplateFilterSet
-    filterset_form = forms.ZabbixHostTemplateFilterForm
-    table = tables.ZabbixManagedHostTemplateTable
+    queryset = ZabbixHostRule.objects.select_related('server', 'object_type').annotate(
+        host_count=Count('hosts', distinct=True)
+    )
+    filterset = filtersets.ZabbixHostRuleFilterSet
+    filterset_form = forms.ZabbixHostRuleFilterForm
+    table = tables.ZabbixHostRuleTable
     action_buttons = ("add",)
 
 
-@register_model_view(ZabbixHostTemplate)
-class ZabbixManagedHostTemplateView(ObjectView):
-    queryset = ZabbixHostTemplate.objects.all()
+@register_model_view(ZabbixHostRule)
+class ZabbixHostRuleView(ObjectView):
+    queryset = ZabbixHostRule.objects.all()
     template_name = 'generic/object.html'
     layout = layout.SimpleLayout(
         left_panels=[
-            ZabbixManagedHostTemplatePanel(),
-            ZabbixMatchCriteriaPanel(title=_('Matching Criteria')),
+            ZabbixHostRulePanel(),
+            JSONPanel('conditions', title=_('Conditions')),
             CustomFieldsPanel(),
             TagsPanel(),
             CommentsPanel(),
         ],
         right_panels=[
             ObjectsTablePanel(
-                'netbox_zabbix.ZabbixTemplate',
-                filters={'host_template_id': lambda ctx: ctx['object'].pk},
-                include_columns=['name', 'description'],
-            ),
-            ObjectsTablePanel(
-                'netbox_zabbix.ZabbixHostGroup',
-                filters={'host_template_id': lambda ctx: ctx['object'].pk},
-                include_columns=['name', 'description'],
-            ),
-            ObjectsTablePanel(
                 'netbox_zabbix.ZabbixHost',
-                filters={'host_template_id': lambda ctx: ctx['object'].pk},
+                filters={'host_rule_id': lambda ctx: ctx['object'].pk},
                 title=_('Created Hosts'),
             ),
         ],
     )
 
 
-@register_model_view(ZabbixHostTemplate, name="add", detail=False)
-@register_model_view(ZabbixHostTemplate, name="edit")
-class ZabbixManagedHostTemplateEditView(ObjectEditView):
-    queryset = ZabbixHostTemplate.objects.all()
-    form = forms.ZabbixManagedHostTemplateForm
+@register_model_view(ZabbixHostRule, name="add", detail=False)
+@register_model_view(ZabbixHostRule, name="edit")
+class ZabbixHostRuleEditView(ObjectEditView):
+    queryset = ZabbixHostRule.objects.all()
+    form = forms.ZabbixHostRuleForm
 
 
-@register_model_view(ZabbixHostTemplate, name="delete")
-class ZabbixManagedHostTemplateDeleteView(ObjectDeleteView):
-    queryset = ZabbixHostTemplate.objects.all()
+@register_model_view(ZabbixHostRule, name="delete")
+class ZabbixHostRuleDeleteView(ObjectDeleteView):
+    queryset = ZabbixHostRule.objects.all()
 
 
-@register_model_view(ZabbixHostTemplate, 'bulk_delete', path='delete', detail=False)
-class ZabbixManagedHostTemplateBulkDeleteView(BulkDeleteView):
-    queryset = ZabbixHostTemplate.objects.all()
-    filterset = filtersets.ZabbixHostTemplateFilterSet
-    table = tables.ZabbixManagedHostTemplateTable
+@register_model_view(ZabbixHostRule, 'bulk_delete', path='delete', detail=False)
+class ZabbixHostRuleBulkDeleteView(BulkDeleteView):
+    queryset = ZabbixHostRule.objects.all()
+    filterset = filtersets.ZabbixHostRuleFilterSet
+    table = tables.ZabbixHostRuleTable
 
 
-@register_model_view(ZabbixInterfaceTemplate, name="list", path="", detail=False)
-class ZabbixInterfaceTemplateListView(ObjectListView):
+@register_model_view(ZabbixInterfaceRule, name="list", path="", detail=False)
+class ZabbixInterfaceRuleListView(ObjectListView):
     actions = ObjectListView.actions + (SyncObject,)
-    queryset = ZabbixInterfaceTemplate.objects.annotate(interface_count=Count('interfaces', distinct=True))
-
-    filterset = filtersets.ZabbixInterfaceTemplateFilterSet
-    filterset_form = forms.ZabbixInterfaceTemplateFilterForm
-    table = tables.ZabbixInterfaceTemplateTable
+    queryset = ZabbixInterfaceRule.objects.select_related('server', 'object_type').annotate(
+        interface_count=Count('interfaces', distinct=True)
+    )
+    filterset = filtersets.ZabbixInterfaceRuleFilterSet
+    filterset_form = forms.ZabbixInterfaceRuleFilterForm
+    table = tables.ZabbixInterfaceRuleTable
     action_buttons = ("add",)
 
 
-@register_model_view(ZabbixInterfaceTemplate)
-class ZabbixInterfaceTemplateView(ObjectView):
-    queryset = ZabbixInterfaceTemplate.objects.all()
+@register_model_view(ZabbixInterfaceRule)
+class ZabbixInterfaceRuleView(ObjectView):
+    queryset = ZabbixInterfaceRule.objects.all()
     template_name = 'generic/object.html'
     layout = layout.SimpleLayout(
         left_panels=[
-            ZabbixInterfaceTemplatePanel(),
-            ZabbixInterfaceTemplateSNMPPanel(title=_('SNMP')),
+            ZabbixInterfaceRulePanel(),
+            JSONPanel('conditions', title=_('Conditions')),
+            ZabbixInterfaceRuleSNMPPanel(title=_('SNMP')),
             CustomFieldsPanel(),
             TagsPanel(),
             CommentsPanel(),
         ],
         right_panels=[
-            ZabbixMatchCriteriaPanel(title=_('Matching Criteria')),
             ObjectsTablePanel(
                 'netbox_zabbix.ZabbixHostInterface',
-                filters={'interface_template_id': lambda ctx: ctx['object'].pk},
+                filters={'interface_rule_id': lambda ctx: ctx['object'].pk},
                 title=_('Created Interfaces'),
             ),
         ],
     )
 
 
-@register_model_view(ZabbixInterfaceTemplate, name="add", detail=False)
-@register_model_view(ZabbixInterfaceTemplate, name="edit")
-class ZabbixInterfaceTemplateEditView(ObjectEditView):
-    queryset = ZabbixInterfaceTemplate.objects.all()
-    form = forms.ZabbixInterfaceTemplateForm
+@register_model_view(ZabbixInterfaceRule, name="add", detail=False)
+@register_model_view(ZabbixInterfaceRule, name="edit")
+class ZabbixInterfaceRuleEditView(ObjectEditView):
+    queryset = ZabbixInterfaceRule.objects.all()
+    form = forms.ZabbixInterfaceRuleForm
 
 
-@register_model_view(ZabbixInterfaceTemplate, name="delete")
-class ZabbixInterfaceTemplateDeleteView(ObjectDeleteView):
-    queryset = ZabbixInterfaceTemplate.objects.all()
+@register_model_view(ZabbixInterfaceRule, name="delete")
+class ZabbixInterfaceRuleDeleteView(ObjectDeleteView):
+    queryset = ZabbixInterfaceRule.objects.all()
 
 
-@register_model_view(ZabbixInterfaceTemplate, 'bulk_delete', path='delete', detail=False)
-class ZabbixInterfaceTemplateBulkDeleteView(BulkDeleteView):
-    queryset = ZabbixInterfaceTemplate.objects.all()
-    filterset = filtersets.ZabbixInterfaceTemplateFilterSet
-    table = tables.ZabbixInterfaceTemplateTable
+@register_model_view(ZabbixInterfaceRule, 'bulk_delete', path='delete', detail=False)
+class ZabbixInterfaceRuleBulkDeleteView(BulkDeleteView):
+    queryset = ZabbixInterfaceRule.objects.all()
+    filterset = filtersets.ZabbixInterfaceRuleFilterSet
+    table = tables.ZabbixInterfaceRuleTable

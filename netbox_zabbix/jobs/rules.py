@@ -6,18 +6,22 @@ and applies a macro, templates and/or host groups to the Zabbix hosts of matchin
 host is recorded as a ZabbixRuleMatch so that it, and only it, can be removed again once the object no longer matches.
 Changes made here are pushed to Zabbix by the push step of the synchronization.
 """
+
 import logging
 from collections import defaultdict
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
+from dcim.models import VirtualChassis
 from extras.conditions import ConditionSet, InvalidCondition
 from extras.events import serialize_for_event
 from netbox.jobs import JobRunner
+from netbox_zabbix.serializers import ZabbixVirtualChassisSerializer
 from utilities.jinja2 import render_jinja2
 
 from netbox_zabbix.jobs.common import deferred_deletions, job_event_tracking
+from netbox_zabbix.jobs.host_rules import ApplyZabbixHostRulesMixin
 from netbox_zabbix.jobs.mixins import JobInstanceMixin
 from netbox_zabbix.jobs.sync_push import PushZabbixHostsMixin
 from netbox_zabbix.models import ZabbixHost, ZabbixHostMacro, ZabbixRule, ZabbixRuleMatch
@@ -28,7 +32,6 @@ __all__ = (
     'ApplyZabbixRules',
     'ApplyZabbixRulesMixin',
     'ManualApplyZabbixRules',
-    'evaluate_conditions',
     'get_child_lookups',
     'rule_description',
 )
@@ -36,20 +39,6 @@ __all__ = (
 logger = logging.getLogger('netbox.plugins.netbox_zabbix')
 
 RULE_M2M_FIELDS = ('templates', 'groups')
-
-
-def evaluate_conditions(conditions, data):
-    """
-    Evaluate a rule's conditions against serialized object data. Empty conditions match everything; conditions
-    referring to attributes the object lacks do not match.
-    """
-    if not conditions:
-        return True
-    try:
-        return bool(ConditionSet(conditions).eval(data))
-    except InvalidCondition as e:
-        logger.debug(f'Rule conditions could not be evaluated: {e}')
-        return False
 
 
 def rule_description(rule):
@@ -122,8 +111,7 @@ class ApplyZabbixRulesMixin:
             .select_related('rule', 'host', 'macro')
         )
 
-    @staticmethod
-    def get_candidates(rule):
+    def get_candidates(self, rule):
         """
         Return the objects of the rule's type which have (or lead to) a Zabbix host on an enabled server.
         """
@@ -134,6 +122,7 @@ class ApplyZabbixRulesMixin:
             if rule.server_id:
                 lookup[f'{prefix}zabbix_hosts__server'] = rule.server_id
             query |= Q(**lookup)
+        # self.log.debug(f'Query for rule {rule}: {query}')
         if not query:
             return rule.model.objects.none()
         return rule.model.objects.filter(query).distinct()
@@ -143,6 +132,7 @@ class ApplyZabbixRulesMixin:
         affected = set()
         kept = set()
         for obj in self.get_candidates(rule).iterator():
+            # self.log.debug(f'Evaluating rule {rule} for {obj}')
             if not self.evaluate(rule, obj):
                 continue
             hosts = self.get_hosts(rule, obj)
@@ -154,6 +144,19 @@ class ApplyZabbixRulesMixin:
             if match.object_type_id != content_type_id or match.object_id not in kept:
                 affected |= self.retire_match(match)
         return affected
+
+    def evaluate_conditions(self, conditions, data):
+        """
+        Evaluate a rule's conditions against serialized object data. Empty conditions match everything; conditions
+        referring to attributes the object lacks do not match.
+        """
+        if not conditions:
+            return True
+        try:
+            return bool(ConditionSet(conditions).eval(data))
+        except InvalidCondition as e:
+            self.log.warning(f'Rule conditions could not be evaluated: {e}')
+            return False
 
     #
     # Object-triggered evaluation
@@ -227,18 +230,26 @@ class ApplyZabbixRulesMixin:
         cache = self.__dict__.setdefault('_rule_data_cache', {})
         key = (obj._meta.label_lower, obj.pk)
         if key not in cache:
-            cache[key] = serialize_for_event(obj)
+            if isinstance(obj, VirtualChassis):
+                serializer_context = {
+                    'request': None,
+                }
+                cache[key] = ZabbixVirtualChassisSerializer(obj, context=serializer_context).data
+            else:
+                cache[key] = serialize_for_event(obj)
         return cache[key]
 
     def evaluate(self, rule, obj):
         if not rule.conditions:
+            self.log.info(f'Rule {rule} has no conditions, so it applies to {obj}')
             return True
         try:
             data = self.serialize(obj)
+            self.log.debug(f'Evaluating rule {rule} for {obj}: {data}')
         except Exception as e:
             self.log.warning(f'Failed to serialize {obj} for rule {rule}: {e}')
             return False
-        return evaluate_conditions(rule.conditions, data)
+        return self.evaluate_conditions(rule.conditions, data)
 
     @staticmethod
     def get_hosts(rule, obj):
@@ -310,8 +321,9 @@ class ApplyZabbixRulesMixin:
             if recorded:
                 changed |= self.release_related(match, host, field, recorded)
         macro = match.macro
-        self.log.info(f'Rule {match.rule} no longer applies to {host} for {match.object_type.model} '
-                      f'{match.object_id}')
+        self.log.info(
+            f'Rule {match.rule} no longer applies to {host} for {match.object_type.model} ' f'{match.object_id}'
+        )
         match.delete()
         if macro is not None:
             changed |= self.release_macro(macro)
@@ -473,15 +485,20 @@ class ApplyZabbixRulesMixin:
         host.snapshot()
         getattr(host, field).remove(*to_remove)
         host.save()
-        self.log.info(f'Removed {field} {", ".join(str(o) for o in to_remove)} from {host}: rule {match.rule} '
-                      f'no longer applies')
+        self.log.info(
+            f'Removed {field} {", ".join(str(o) for o in to_remove)} from {host}: rule {match.rule} '
+            f'no longer applies'
+        )
         return True
 
 
-class ApplyZabbixRules(ApplyZabbixRulesMixin, PushZabbixHostsMixin, JobInstanceMixin, JobRunner):
+class ApplyZabbixRules(
+    ApplyZabbixHostRulesMixin, ApplyZabbixRulesMixin, PushZabbixHostsMixin, JobInstanceMixin, JobRunner
+):
     """
     Apply rules, then push the affected hosts to Zabbix. Applies a single rule when run for a rule, the rules for
-    specific objects when given `objects` ([content type ID, object ID] pairs), and all rules otherwise.
+    specific objects when given `objects` ([content type ID, object ID] pairs), and all rules otherwise. When given
+    objects, host and interface rules are applied to them first, so that rules also apply to any hosts created.
     """
 
     class Meta:
@@ -494,7 +511,8 @@ class ApplyZabbixRules(ApplyZabbixRulesMixin, PushZabbixHostsMixin, JobInstanceM
             if isinstance(instance, ZabbixRule):
                 affected = self.apply_rules(ZabbixRule.objects.filter(pk=instance.pk))
             elif objects:
-                affected = self.apply_rules_for_objects(objects)
+                _, affected = self.apply_host_rules_for_objects(objects)
+                affected |= self.apply_rules_for_objects(objects)
             else:
                 affected = self.apply_rules()
             self.push_hosts(hosts=list(ZabbixHost.objects.filter(pk__in=affected)))

@@ -12,7 +12,7 @@ from dcim.models import Device, Interface, VirtualChassis
 from virtualization.models import VirtualMachine, VMInterface
 
 from netbox_zabbix.choices import ZabbixHostMacroTypeChoices
-from netbox_zabbix.jobs.rules import evaluate_conditions, get_child_lookups, rule_description
+from netbox_zabbix.jobs.rules import ApplyZabbixRulesMixin, get_child_lookups, rule_description
 from netbox_zabbix.jobs.sync_push import DELETE_ID_PARAMETERS, PushZabbixHostsMixin
 from netbox_zabbix.models import ZabbixHostMacro, ZabbixRule
 from netbox_zabbix.models.zabbix.host import MACRO_RE
@@ -24,6 +24,12 @@ LAG_MEMBER_CONDITIONS = {
         {'attr': 'cable', 'value': None, 'negate': True},
     ]
 }
+
+
+def evaluate_conditions(conditions, data):
+    engine = ApplyZabbixRulesMixin()
+    engine.logger = mock.Mock()
+    return engine.evaluate_conditions(conditions, data)
 
 
 class MacroNameTests(SimpleTestCase):

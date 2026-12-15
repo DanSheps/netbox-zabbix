@@ -11,8 +11,8 @@ __all__ = (
     'ZabbixHostViewSet',
     'ZabbixHostInterfaceViewSet',
     'ZabbixHostInterfaceSNMPViewSet',
-    'ZabbixHostTemplateViewSet',
-    'ZabbixInterfaceTemplateViewSet',
+    'ZabbixHostRuleViewSet',
+    'ZabbixInterfaceRuleViewSet',
 )
 
 
@@ -40,13 +40,13 @@ class ZabbixHostInterfaceSNMPViewSet(ZabbixHostSyncMixin, NetBoxModelViewSet):
     serializer_class = ZabbixHostInterfaceSNMPSerializer
 
 
-class ZabbixHostTemplateViewSet(NetBoxModelViewSet):
-    filterset_class = ZabbixHostTemplateFilterSet
-    queryset = ZabbixHostTemplate.objects.all()
-    serializer_class = ZabbixHostTemplateSerializer
+class ZabbixHostRuleViewSet(NetBoxModelViewSet):
+    filterset_class = ZabbixHostRuleFilterSet
+    queryset = ZabbixHostRule.objects.all()
+    serializer_class = ZabbixHostRuleSerializer
 
 
-class ZabbixInterfaceTemplateViewSet(NetBoxModelViewSet):
-    filterset_class = ZabbixInterfaceTemplateFilterSet
-    queryset = ZabbixInterfaceTemplate.objects.all()
-    serializer_class = ZabbixInterfaceTemplateSerializer
+class ZabbixInterfaceRuleViewSet(NetBoxModelViewSet):
+    filterset_class = ZabbixInterfaceRuleFilterSet
+    queryset = ZabbixInterfaceRule.objects.all()
+    serializer_class = ZabbixInterfaceRuleSerializer

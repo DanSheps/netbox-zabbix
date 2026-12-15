@@ -1,9 +1,10 @@
 """
-Re-evaluate rules when the objects they apply to change.
+Re-evaluate rules, host rules and interface rules when the objects they apply to change.
 
 Jobs are queued directly from the signal handlers on behalf of the requesting user. Job.enqueue() records the job
 within the caller's transaction and only hands it to the task queue once that transaction commits, so a rolled back
-change queues nothing. Changes made within one transaction are collected into a single ApplyZabbixRules job.
+change queues nothing. Changes made within one transaction are collected into a single ApplyZabbixRules job, which
+applies host and interface rules to the objects before rules.
 """
 import threading
 from functools import lru_cache
@@ -14,10 +15,12 @@ from django.db.models.signals import m2m_changed, post_delete, post_save, pre_de
 from django.dispatch import receiver
 
 from netbox_zabbix.jobs.common import get_request_user, is_pulling
-from netbox_zabbix.models import ZabbixHost, ZabbixRule, ZabbixServer
+from netbox_zabbix.models import ZabbixHost, ZabbixHostRule, ZabbixInterfaceRule, ZabbixRule, ZabbixServer
+from netbox_zabbix.models.zabbix.automation import HOST_RULE_OBJECT_MODELS
 from netbox_zabbix.models.zabbix.rules import get_rule_models
 
 __all__ = (
+    'handle_host_rule_saved',
     'handle_host_saved',
     'handle_object_changed',
     'handle_object_tags_changed',
@@ -46,8 +49,24 @@ def _relevant_type_ids(model):
     return tuple(ContentType.objects.get_for_model(m).pk for m in models)
 
 
+def _has_host_rules(model):
+    """
+    Return whether host or interface rules must be re-evaluated when an object of `model` changes.
+    """
+    if model._meta.label_lower not in HOST_RULE_OBJECT_MODELS:
+        return False
+    type_id = ContentType.objects.get_for_model(model).pk
+    return (
+        ZabbixHostRule.objects.filter(enabled=True, server__enabled=True, object_type_id=type_id).exists()
+        or ZabbixInterfaceRule.objects.filter(enabled=True, object_type_id=type_id).exists()
+    )
+
+
 def _has_rules(model):
-    return ZabbixRule.objects.filter(enabled=True, object_type_id__in=_relevant_type_ids(model)).exists()
+    return (
+        ZabbixRule.objects.filter(enabled=True, object_type_id__in=_relevant_type_ids(model)).exists()
+        or _has_host_rules(model)
+    )
 
 
 class _Batch:
@@ -128,8 +147,10 @@ m2m_changed.connect(handle_object_tags_changed, dispatch_uid='netbox_zabbix_rule
 
 @receiver(post_save, sender=ZabbixHost)
 def handle_host_saved(sender, instance, created, **kwargs):
-    # Apply rules to new hosts right away
+    # Apply rules to new hosts right away. The jobs creating hosts from host rules apply rules to them themselves.
     if not created or is_pulling() or kwargs.get('raw') or instance.assigned_object_type_id is None:
+        return
+    if instance.host_rule_id is not None:
         return
     model = instance.assigned_object_type.model_class()
     if model is None or not _has_rules(model):
@@ -144,6 +165,17 @@ def handle_rule_saved(sender, instance, **kwargs):
     from netbox_zabbix.jobs.rules import ApplyZabbixRules
 
     ApplyZabbixRules.enqueue(instance=instance, user=get_request_user())
+
+
+@receiver(post_save, sender=ZabbixHostRule, dispatch_uid='netbox_zabbix_host_rule_saved')
+@receiver(post_save, sender=ZabbixInterfaceRule, dispatch_uid='netbox_zabbix_interface_rule_saved')
+def handle_host_rule_saved(sender, instance, **kwargs):
+    # Host and interface rules are applied together, as interface rules apply to the hosts host rules create
+    if kwargs.get('raw'):
+        return
+    from netbox_zabbix.jobs.system import ManualApplyZabbixHostRules
+
+    ManualApplyZabbixHostRules.enqueue(user=get_request_user())
 
 
 @receiver(pre_delete, sender=ZabbixRule)

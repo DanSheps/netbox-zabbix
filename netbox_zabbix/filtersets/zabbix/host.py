@@ -21,7 +21,7 @@ from utilities.filters import ContentTypeFilter
 from utilities.filtersets import register_filterset
 
 from netbox_zabbix.models import *
-from netbox_zabbix.models.zabbix.automation import MATCH_CRITERIA
+from netbox_zabbix.models.zabbix.automation import HOST_RULE_OBJECT_TYPES
 
 __all__ = (
     'ZabbixHostGroupFilterSet',
@@ -29,8 +29,8 @@ __all__ = (
     'ZabbixHostInterfaceFilterSet',
     'ZabbixHostInterfaceSNMPFilterSet',
     'ZabbixHostMacroFilterSet',
-    'ZabbixHostTemplateFilterSet',
-    'ZabbixInterfaceTemplateFilterSet',
+    'ZabbixHostRuleFilterSet',
+    'ZabbixInterfaceRuleFilterSet',
 )
 
 
@@ -46,17 +46,6 @@ class ZabbixHostGroupFilterSet(PrimaryModelFilterSet):
         queryset=ZabbixServer.objects.all(),
         to_field_name="name",
         label=_("Server (Name)"),
-    )
-    host_template_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='host_templates',
-        queryset=ZabbixHostTemplate.objects.all(),
-        label=_('Template (ID)'),
-    )
-    host_template = django_filters.ModelMultipleChoiceFilter(
-        field_name="host_templates__name",
-        queryset=ZabbixHostTemplate.objects.all(),
-        to_field_name="name",
-        label=_("Template (Name)"),
     )
     rule_id = django_filters.ModelMultipleChoiceFilter(
         field_name='rules',
@@ -169,10 +158,10 @@ class ZabbixHostFilterSet(PrimaryModelFilterSet):
     status = django_filters.MultipleChoiceFilter(
         choices=ZabbixHostStatusChoices,
     )
-    host_template_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='host_template',
-        queryset=ZabbixHostTemplate.objects.all(),
-        label=_('Host Template (ID)'),
+    host_rule_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='host_rule',
+        queryset=ZabbixHostRule.objects.all(),
+        label=_('Host Rule (ID)'),
     )
     rule_id = django_filters.ModelMultipleChoiceFilter(
         field_name='rule_matches__rule',
@@ -216,7 +205,7 @@ class ZabbixHostFilterSet(PrimaryModelFilterSet):
             'template_id',
             'template_zid',
             'template',
-            'host_template_id',
+            'host_rule_id',
             'rule_id',
         ]
 
@@ -261,10 +250,10 @@ class ZabbixHostInterfaceFilterSet(PrimaryModelFilterSet):
         queryset=IPAddress.objects.all(),
         label=_('IP Address (ID)'),
     )
-    interface_template_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='interface_template',
-        queryset=ZabbixInterfaceTemplate.objects.all(),
-        label=_('Interface Template (ID)'),
+    interface_rule_id = django_filters.ModelMultipleChoiceFilter(
+        field_name='interface_rule',
+        queryset=ZabbixInterfaceRule.objects.all(),
+        label=_('Interface Rule (ID)'),
     )
     type = django_filters.MultipleChoiceFilter(
         choices=ZabbixHostInterfaceTypeChoices,
@@ -384,52 +373,35 @@ class ZabbixHostInterfaceSNMPFilterSet(NetBoxModelFilterSet):
         )
 
 
-def _criteria_filters():
-    """
-    Build "<criterion>_id" filters (e.g. site_id, match_tag_id) for the match criteria of host/interface templates.
-    """
-    filters = {}
-    for field, _lookups, _nested in MATCH_CRITERIA:
-        name = f'{field[:-1] if field.endswith("s") else field}_id'
-        filters[name] = field
-    return filters
-
-
-class MatchCriteriaFilterSetMixin(django_filters.FilterSet):
-
-    @classmethod
-    def get_filters(cls):
-        filters = super().get_filters()
-        model = cls._meta.model
-        if model is None:
-            return filters
-        for name, field in _criteria_filters().items():
-            if name not in filters:
-                filters[name] = django_filters.ModelMultipleChoiceFilter(
-                    field_name=field,
-                    queryset=model._meta.get_field(field).related_model.objects.all(),
-                    label=_('{name} (ID)').format(name=model._meta.get_field(field).verbose_name),
-                )
-        return filters
-
-
-@register_filterset
-class ZabbixHostTemplateFilterSet(MatchCriteriaFilterSetMixin, PrimaryModelFilterSet):
+class HostRuleFilterSetMixin(django_filters.FilterSet):
     server_id = django_filters.ModelMultipleChoiceFilter(
         field_name='server',
         queryset=ZabbixServer.objects.all(),
         label=_('Server (ID)'),
     )
-    template_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='templates',
-        queryset=ZabbixTemplate.objects.all(),
-        label=_('Template (ID)'),
+    server = django_filters.ModelMultipleChoiceFilter(
+        field_name='server__name',
+        queryset=ZabbixServer.objects.all(),
+        to_field_name='name',
+        label=_('Server (Name)'),
     )
-    group_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='groups',
-        queryset=ZabbixHostGroup.objects.all(),
-        label=_('Host Group (ID)'),
+    object_type = ContentTypeFilter()
+    object_type_id = django_filters.ModelMultipleChoiceFilter(
+        queryset=ContentType.objects.filter(HOST_RULE_OBJECT_TYPES),
+        field_name='object_type',
+        label=_('Object Type (ID)'),
     )
+
+    def search(self, queryset, name, value):
+        if not value.strip():
+            return queryset
+        return queryset.filter(
+            Q(name__icontains=value) | Q(description__icontains=value)
+        )
+
+
+@register_filterset
+class ZabbixHostRuleFilterSet(HostRuleFilterSetMixin, PrimaryModelFilterSet):
     proxy_id = django_filters.ModelMultipleChoiceFilter(
         field_name='proxy',
         queryset=ZabbixProxy.objects.all(),
@@ -442,19 +414,12 @@ class ZabbixHostTemplateFilterSet(MatchCriteriaFilterSetMixin, PrimaryModelFilte
     )
 
     class Meta:
-        model = ZabbixHostTemplate
-        fields = ['id', 'q', 'name', 'managed', 'description']
-
-    def search(self, queryset, name, value):
-        if not value.strip():
-            return queryset
-        return queryset.filter(
-            Q(name__icontains=value) | Q(description__icontains=value)
-        )
+        model = ZabbixHostRule
+        fields = ['id', 'q', 'name', 'enabled', 'weight', 'description']
 
 
 @register_filterset
-class ZabbixInterfaceTemplateFilterSet(MatchCriteriaFilterSetMixin, PrimaryModelFilterSet):
+class ZabbixInterfaceRuleFilterSet(HostRuleFilterSetMixin, PrimaryModelFilterSet):
     type = django_filters.MultipleChoiceFilter(
         choices=ZabbixHostInterfaceTypeChoices,
     )
@@ -466,12 +431,5 @@ class ZabbixInterfaceTemplateFilterSet(MatchCriteriaFilterSetMixin, PrimaryModel
     )
 
     class Meta:
-        model = ZabbixInterfaceTemplate
+        model = ZabbixInterfaceRule
         fields = ['id', 'q', 'name', 'enabled', 'port', 'snmp_version', 'description']
-
-    def search(self, queryset, name, value):
-        if not value.strip():
-            return queryset
-        return queryset.filter(
-            Q(name__icontains=value) | Q(description__icontains=value)
-        )

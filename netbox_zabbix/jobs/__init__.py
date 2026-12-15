@@ -1,17 +1,17 @@
 from .common import *
 from .sync_push import *
 from .zabbix import *
-from .templates import *
 from .rules import *
+from .host_rules import *
 from .system import *
 
 __all__ = (
+    'ApplyZabbixHostRulesMixin',
     'ApplyZabbixRules',
     'ApplyZabbixRulesMixin',
-    'ApplyZabbixTemplatesMixin',
     'DeleteZabbixObject',
+    'ManualApplyZabbixHostRules',
     'ManualApplyZabbixRules',
-    'ManualApplyZabbixTemplates',
     'ManualPushZabbixHosts',
     'ManualSyncZabbixProxyGroups',
     'ManualSyncZabbixProxies',

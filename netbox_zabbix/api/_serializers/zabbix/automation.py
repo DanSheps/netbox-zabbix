@@ -1,31 +1,60 @@
-from dcim.api.serializers_.devicetypes import DeviceTypeSerializer
-from dcim.api.serializers_.platforms import PlatformSerializer
-from dcim.api.serializers_.roles import DeviceRoleSerializer
-from dcim.api.serializers_.sites import (
-    LocationSerializer,
-    RegionSerializer,
-    SiteGroupSerializer,
-    SiteSerializer,
-)
-from extras.api.serializers_.tags import TagSerializer
-from netbox.api.fields import ChoiceField
-from netbox.api.serializers import PrimaryModelSerializer
-from tenancy.api.serializers_.tenants import TenantGroupSerializer, TenantSerializer
-from virtualization.api.serializers_.clusters import (
-    ClusterGroupSerializer,
-    ClusterSerializer,
-    ClusterTypeSerializer,
-)
+from django.contrib.contenttypes.models import ContentType
 
+from netbox.api.fields import ChoiceField, ContentTypeField
+from netbox.api.serializers import PrimaryModelSerializer
+
+from netbox_zabbix.api._serializers.zabbix.server import (
+    ZabbixProxyGroupSerializer,
+    ZabbixProxySerializer,
+    ZabbixServerSerializer,
+)
 from netbox_zabbix.choices import *
-from netbox_zabbix.models.zabbix.automation import ZabbixInterfaceTemplate
+from netbox_zabbix.models.zabbix.automation import HOST_RULE_OBJECT_TYPES, ZabbixHostRule, ZabbixInterfaceRule
 
 __all__ = (
-    'ZabbixInterfaceTemplateSerializer',
+    'ZabbixHostRuleSerializer',
+    'ZabbixInterfaceRuleSerializer',
 )
 
 
-class ZabbixInterfaceTemplateSerializer(PrimaryModelSerializer):
+class ZabbixHostRuleSerializer(PrimaryModelSerializer):
+    server = ZabbixServerSerializer(nested=True)
+    object_type = ContentTypeField(
+        queryset=ContentType.objects.filter(HOST_RULE_OBJECT_TYPES),
+    )
+    proxy = ZabbixProxySerializer(nested=True, required=False, allow_null=True)
+    proxy_group = ZabbixProxyGroupSerializer(nested=True, required=False, allow_null=True)
+
+    class Meta:
+        model = ZabbixHostRule
+        fields = (
+            'id',
+            'url',
+            'display',
+            'name',
+            'enabled',
+            'weight',
+            'server',
+            'object_type',
+            'conditions',
+            'proxy',
+            'proxy_group',
+            'description',
+            'owner',
+            'comments',
+            'tags',
+            'custom_fields',
+            'created',
+            'last_updated',
+        )
+        brief_fields = ('id', 'url', 'display', 'name')
+
+
+class ZabbixInterfaceRuleSerializer(PrimaryModelSerializer):
+    server = ZabbixServerSerializer(nested=True, required=False, allow_null=True)
+    object_type = ContentTypeField(
+        queryset=ContentType.objects.filter(HOST_RULE_OBJECT_TYPES),
+    )
     type = ChoiceField(choices=ZabbixHostInterfaceTypeChoices)
     connection = ChoiceField(choices=ZabbixHostInterfaceConnectionChoices, required=False)
     snmp_version = ChoiceField(choices=ZabbixHostInterfaceSNMPVersionChoices, required=False, allow_blank=True)
@@ -39,28 +68,17 @@ class ZabbixInterfaceTemplateSerializer(PrimaryModelSerializer):
         choices=ZabbixHostInterfaceSNMPPrivacyProtocolChoices, required=False, allow_blank=True
     )
 
-    regions = RegionSerializer(many=True, nested=True, required=False)
-    site_groups = SiteGroupSerializer(many=True, nested=True, required=False)
-    sites = SiteSerializer(many=True, nested=True, required=False)
-    locations = LocationSerializer(many=True, nested=True, required=False)
-    device_types = DeviceTypeSerializer(many=True, nested=True, required=False)
-    roles = DeviceRoleSerializer(many=True, nested=True, required=False)
-    platforms = PlatformSerializer(many=True, nested=True, required=False)
-    cluster_types = ClusterTypeSerializer(many=True, nested=True, required=False)
-    cluster_groups = ClusterGroupSerializer(many=True, nested=True, required=False)
-    clusters = ClusterSerializer(many=True, nested=True, required=False)
-    tenant_groups = TenantGroupSerializer(many=True, nested=True, required=False)
-    tenants = TenantSerializer(many=True, nested=True, required=False)
-    match_tags = TagSerializer(many=True, nested=True, required=False)
-
     class Meta:
-        model = ZabbixInterfaceTemplate
+        model = ZabbixInterfaceRule
         fields = (
             'id',
             'url',
             'display',
             'name',
             'enabled',
+            'server',
+            'object_type',
+            'conditions',
             'type',
             'connection',
             'port',
@@ -75,19 +93,6 @@ class ZabbixInterfaceTemplateSerializer(PrimaryModelSerializer):
             'snmp_auth_passphrase',
             'snmp_priv_protocol',
             'snmp_priv_passphrase',
-            'regions',
-            'site_groups',
-            'sites',
-            'locations',
-            'device_types',
-            'roles',
-            'platforms',
-            'cluster_types',
-            'cluster_groups',
-            'clusters',
-            'tenant_groups',
-            'tenants',
-            'match_tags',
             'description',
             'owner',
             'comments',

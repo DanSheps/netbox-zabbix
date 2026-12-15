@@ -13,7 +13,7 @@ class ZabbixTemplateFilterForm(PrimaryModelFilterSetForm):
     model = ZabbixTemplate
     fieldsets = (
         FieldSet('q', 'filter_id', 'tag'),
-        FieldSet('server_id', 'host_template_id', 'rule_id', name=_('Attributes')),
+        FieldSet('server_id', 'rule_id', name=_('Attributes')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
 
@@ -22,12 +22,6 @@ class ZabbixTemplateFilterForm(PrimaryModelFilterSetForm):
         required=False,
         selector=True,
         label=_('Server'),
-    )
-    host_template_id = DynamicModelMultipleChoiceField(
-        queryset=ZabbixHostTemplate.objects.all(),
-        required=False,
-        selector=True,
-        label=_('Host Template'),
     )
     rule_id = DynamicModelMultipleChoiceField(
         queryset=ZabbixRule.objects.all(),

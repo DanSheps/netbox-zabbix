@@ -7,8 +7,8 @@ from netbox_zabbix.models import (
     ZabbixHostGroup,
     ZabbixHost,
     ZabbixHostInterface,
-    ZabbixHostTemplate,
-    ZabbixInterfaceTemplate,
+    ZabbixHostRule,
+    ZabbixInterfaceRule,
 )
 from netbox_zabbix.tables.zabbix._base import ZabbixMixin
 
@@ -16,8 +16,8 @@ __all__ = (
     'ZabbixHostGroupTable',
     'ZabbixHostTable',
     'ZabbixHostInterfaceTable',
-    'ZabbixInterfaceTemplateTable',
-    'ZabbixManagedHostTemplateTable',
+    'ZabbixHostRuleTable',
+    'ZabbixInterfaceRuleTable',
 )
 
 
@@ -80,9 +80,9 @@ class ZabbixHostTable(ZabbixMixin, PrimaryModelTable):
         verbose_name=_('Assigned object'),
         linkify=True,
     )
-    host_template = tables.Column(
+    host_rule = tables.Column(
         linkify=True,
-        verbose_name=_('Host Template'),
+        verbose_name=_('Host Rule'),
     )
     last_synced = columns.DateTimeColumn(
         verbose_name=_('Last synced'),
@@ -107,7 +107,7 @@ class ZabbixHostTable(ZabbixMixin, PrimaryModelTable):
             'templates',
             'proxy',
             'proxy_group',
-            'host_template',
+            'host_rule',
             'last_synced',
             'discovered',
             'description',
@@ -151,15 +151,15 @@ class ZabbixHostInterfaceTable(ZabbixMixin, PrimaryModelTable):
     port = tables.Column(
         verbose_name=_('Port'),
     )
-    interface_template = tables.Column(
+    interface_rule = tables.Column(
         linkify=True,
-        verbose_name=_('Interface Template'),
+        verbose_name=_('Interface Rule'),
     )
 
     class Meta(NetBoxTable.Meta):
         model = ZabbixHostInterface
         fields = (
-            'pk', 'id', 'zid', 'host', 'type', 'main', 'connection', 'ip', 'dns', 'port', 'interface_template',
+            'pk', 'id', 'zid', 'host', 'type', 'main', 'connection', 'ip', 'dns', 'port', 'interface_rule',
             'description', 'owner', 'tags', 'created', 'last_updated',
         )
         default_columns = (
@@ -175,53 +175,21 @@ class ZabbixHostInterfaceTable(ZabbixMixin, PrimaryModelTable):
         )
 
 
-MATCH_CRITERIA_COLUMNS = (
-    'regions',
-    'site_groups',
-    'sites',
-    'locations',
-    'device_types',
-    'roles',
-    'platforms',
-    'cluster_types',
-    'cluster_groups',
-    'clusters',
-    'tenant_groups',
-    'tenants',
-    'match_tags',
-)
-
-
-class MatchCriteriaTableMixin(tables.Table):
-    regions = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Regions'))
-    site_groups = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Site Groups'))
-    sites = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Sites'))
-    locations = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Locations'))
-    device_types = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Device Types'))
-    roles = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Roles'))
-    platforms = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Platforms'))
-    cluster_types = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Cluster Types'))
-    cluster_groups = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Cluster Groups'))
-    clusters = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Clusters'))
-    tenant_groups = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Tenant Groups'))
-    tenants = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Tenants'))
-    match_tags = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Match Tags'))
-
-
-class ZabbixManagedHostTemplateTable(MatchCriteriaTableMixin, PrimaryModelTable):
+class ZabbixHostRuleTable(PrimaryModelTable):
     name = tables.Column(
         linkify=True,
         verbose_name=_('Name'),
     )
-    managed = columns.BooleanColumn(
+    enabled = columns.BooleanColumn(
         verbose_name=_('Enabled'),
     )
     server = tables.Column(
         linkify=True,
         verbose_name=_('Server'),
     )
-    groups = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Host Groups'))
-    templates = columns.ManyToManyColumn(linkify_item=True, verbose_name=_('Templates'))
+    object_type = columns.ContentTypeColumn(
+        verbose_name=_('Object Type'),
+    )
     proxy = tables.Column(
         linkify=True,
         verbose_name=_('Proxy'),
@@ -232,25 +200,24 @@ class ZabbixManagedHostTemplateTable(MatchCriteriaTableMixin, PrimaryModelTable)
     )
     host_count = columns.LinkedCountColumn(
         viewname='plugins:netbox_zabbix:zabbixhost_list',
-        url_params={'host_template_id': 'pk'},
+        url_params={'host_rule_id': 'pk'},
         verbose_name=_('Hosts'),
     )
 
     class Meta(NetBoxTable.Meta):
-        model = ZabbixHostTemplate
+        model = ZabbixHostRule
         fields = (
             'pk',
             'id',
             'name',
-            'managed',
+            'enabled',
+            'weight',
             'server',
+            'object_type',
             'description',
-            'groups',
-            'templates',
             'proxy',
             'proxy_group',
             'host_count',
-            *MATCH_CRITERIA_COLUMNS,
             'owner',
             'tags',
             'created',
@@ -260,21 +227,28 @@ class ZabbixManagedHostTemplateTable(MatchCriteriaTableMixin, PrimaryModelTable)
             'pk',
             'id',
             'name',
-            'managed',
+            'enabled',
+            'weight',
             'server',
-            'groups',
-            'templates',
+            'object_type',
             'host_count',
         )
 
 
-class ZabbixInterfaceTemplateTable(MatchCriteriaTableMixin, PrimaryModelTable):
+class ZabbixInterfaceRuleTable(PrimaryModelTable):
     name = tables.Column(
         linkify=True,
         verbose_name=_('Name'),
     )
     enabled = columns.BooleanColumn(
         verbose_name=_('Enabled'),
+    )
+    server = tables.Column(
+        linkify=True,
+        verbose_name=_('Server'),
+    )
+    object_type = columns.ContentTypeColumn(
+        verbose_name=_('Object Type'),
     )
     type = columns.ChoiceFieldColumn(
         verbose_name=_('Type'),
@@ -287,24 +261,25 @@ class ZabbixInterfaceTemplateTable(MatchCriteriaTableMixin, PrimaryModelTable):
     )
     interface_count = columns.LinkedCountColumn(
         viewname='plugins:netbox_zabbix:zabbixhostinterface_list',
-        url_params={'interface_template_id': 'pk'},
+        url_params={'interface_rule_id': 'pk'},
         verbose_name=_('Interfaces'),
     )
 
     class Meta(NetBoxTable.Meta):
-        model = ZabbixInterfaceTemplate
+        model = ZabbixInterfaceRule
         fields = (
             'pk',
             'id',
             'name',
             'enabled',
+            'server',
+            'object_type',
             'type',
             'connection',
             'port',
             'snmp_version',
             'description',
             'interface_count',
-            *MATCH_CRITERIA_COLUMNS,
             'owner',
             'tags',
             'created',
@@ -315,6 +290,8 @@ class ZabbixInterfaceTemplateTable(MatchCriteriaTableMixin, PrimaryModelTable):
             'id',
             'name',
             'enabled',
+            'server',
+            'object_type',
             'type',
             'connection',
             'port',

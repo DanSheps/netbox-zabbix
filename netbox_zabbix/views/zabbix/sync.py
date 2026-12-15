@@ -17,7 +17,7 @@ from netbox_zabbix.jobs import (
     ManualSyncZabbixTemplates,
     ManualSyncZabbixHost,
     ManualApplyZabbixRules,
-    ManualApplyZabbixTemplates,
+    ManualApplyZabbixHostRules,
 )
 from netbox_zabbix.models import (
     ZabbixProxyGroup,
@@ -25,8 +25,8 @@ from netbox_zabbix.models import (
     ZabbixHostGroup,
     ZabbixTemplate,
     ZabbixHost,
-    ZabbixHostTemplate,
-    ZabbixInterfaceTemplate,
+    ZabbixHostRule,
+    ZabbixInterfaceRule,
     ZabbixRule,
 )
 
@@ -36,8 +36,8 @@ __all__ = (
     'ZabbixHostGroupSyncView',
     'ZabbixTemplateSyncView',
     'ZabbixHostSyncView',
-    'ZabbixHostTemplateSyncView',
-    'ZabbixInterfaceTemplateSyncView',
+    'ZabbixHostRuleSyncView',
+    'ZabbixInterfaceRuleSyncView',
     'ZabbixRuleSyncView',
 )
 
@@ -128,20 +128,20 @@ class ZabbixHostSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
     job_class = ManualSyncZabbixHost
 
 
-@register_model_view(ZabbixHostTemplate, name='sync', path='sync', detail=False)
-class ZabbixHostTemplateSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
-    """Apply host and interface templates and push the resulting changes to Zabbix."""
+@register_model_view(ZabbixHostRule, name='sync', path='sync', detail=False)
+class ZabbixHostRuleSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
+    """Apply host and interface rules and push the resulting changes to Zabbix."""
 
-    queryset = ZabbixHostTemplate.objects.all()
-    job_class = ManualApplyZabbixTemplates
+    queryset = ZabbixHostRule.objects.all()
+    job_class = ManualApplyZabbixHostRules
 
 
-@register_model_view(ZabbixInterfaceTemplate, name='sync', path='sync', detail=False)
-class ZabbixInterfaceTemplateSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
-    """Apply host and interface templates and push the resulting changes to Zabbix."""
+@register_model_view(ZabbixInterfaceRule, name='sync', path='sync', detail=False)
+class ZabbixInterfaceRuleSyncView(ManualSyncViewMixin, GetReturnURLMixin, View):
+    """Apply host and interface rules and push the resulting changes to Zabbix."""
 
-    queryset = ZabbixInterfaceTemplate.objects.all()
-    job_class = ManualApplyZabbixTemplates
+    queryset = ZabbixInterfaceRule.objects.all()
+    job_class = ManualApplyZabbixHostRules
 
 
 @register_model_view(ZabbixRule, name='sync', path='sync', detail=False)

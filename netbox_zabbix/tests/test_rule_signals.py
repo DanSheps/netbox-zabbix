@@ -7,9 +7,10 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
+from dcim.models import Device, Interface
 from netbox.context import current_request
 from netbox_zabbix.jobs.common import get_request_user
-from netbox_zabbix.models import ZabbixRule
+from netbox_zabbix.models import ZabbixHost, ZabbixHostRule, ZabbixInterfaceRule, ZabbixRule
 from netbox_zabbix.signals import rules as signals
 
 USER = SimpleNamespace(is_authenticated=True)
@@ -105,3 +106,48 @@ class RuleSignalTests(SimpleTestCase):
         signals.handle_rule_deleted(ZabbixRule, ZabbixRule(pk=1))
         enqueue.assert_called_once_with(user=USER)
         on_commit.assert_not_called()
+
+    @mock.patch('netbox_zabbix.jobs.system.ManualApplyZabbixHostRules.enqueue')
+    def test_host_rule_saved(self, enqueue, get_user, on_commit):
+        for model in (ZabbixHostRule, ZabbixInterfaceRule):
+            signals.handle_host_rule_saved(model, model(pk=1))
+            signals.handle_host_rule_saved(model, model(pk=1), raw=True)
+        self.assertEqual(enqueue.call_args_list, [mock.call(user=USER), mock.call(user=USER)])
+
+    @mock.patch('netbox_zabbix.signals.rules.queue_object')
+    def test_host_created_by_host_rule_not_queued(self, queue_object, get_user, on_commit):
+        host = SimpleNamespace(assigned_object_type_id=5, assigned_object_id=1, host_rule_id=1)
+        signals.handle_host_saved(ZabbixHost, host, created=True)
+        queue_object.assert_not_called()
+
+
+class HasRulesTests(SimpleTestCase):
+
+    def setUp(self):
+        for path in ('ZabbixRule', 'ZabbixHostRule', 'ZabbixInterfaceRule'):
+            patcher = mock.patch(f'netbox_zabbix.signals.rules.{path}.objects')
+            setattr(self, path, patcher.start())
+            getattr(self, path).filter.return_value.exists.return_value = False
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch('netbox_zabbix.signals.rules._relevant_type_ids', return_value=(1,))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch('netbox_zabbix.signals.rules.ContentType.objects')
+        patcher.start().get_for_model.return_value.pk = 5
+        self.addCleanup(patcher.stop)
+
+    def test_no_rules(self):
+        self.assertFalse(signals._has_rules(Device))
+
+    def test_host_rule(self):
+        self.ZabbixHostRule.filter.return_value.exists.return_value = True
+        self.assertTrue(signals._has_rules(Device))
+        self.ZabbixHostRule.filter.assert_called_with(enabled=True, server__enabled=True, object_type_id=5)
+
+    def test_interface_rule(self):
+        self.ZabbixInterfaceRule.filter.return_value.exists.return_value = True
+        self.assertTrue(signals._has_rules(Device))
+
+    def test_host_rules_ignored_for_unsupported_models(self):
+        self.ZabbixHostRule.filter.return_value.exists.return_value = True
+        self.assertFalse(signals._has_rules(Interface))

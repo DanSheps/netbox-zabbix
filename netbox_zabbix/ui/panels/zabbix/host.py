@@ -13,10 +13,9 @@ __all__ = (
     'ZabbixHostPanel',
     'ZabbixHostInterfacePanel',
     'ZabbixHostSNMPInterfacePanel',
-    'ZabbixInterfaceTemplatePanel',
-    'ZabbixInterfaceTemplateSNMPPanel',
-    'ZabbixMatchCriteriaPanel',
-    'ZabbixManagedHostTemplatePanel',
+    'ZabbixHostRulePanel',
+    'ZabbixInterfaceRulePanel',
+    'ZabbixInterfaceRuleSNMPPanel',
 )
 logger = logging.getLogger('netbox.plugins.netbox_zabbix.ui.panels.hosts')
 
@@ -35,7 +34,7 @@ class ZabbixHostPanel(ZabbixIDPanel, panels.ObjectAttributesPanel):
     proxy = attrs.RelatedObjectAttr('proxy', linkify=True)
     groups = attrs.RelatedObjectListAttr('groups', linkify=True)
     templates = attrs.RelatedObjectListAttr('templates', linkify=True)
-    host_template = attrs.RelatedObjectAttr('host_template', linkify=True)
+    host_rule = attrs.RelatedObjectAttr('host_rule', linkify=True)
     last_synced = attrs.DateTimeAttr('last_synced')
     discovered = attrs.BooleanAttr('discovered')
     has_pending_changes = attrs.BooleanAttr('has_pending_changes', label=_('Pending changes'))
@@ -50,7 +49,7 @@ class ZabbixHostInterfacePanel(ZabbixIDPanel, panels.ObjectAttributesPanel):
     ip = attrs.RelatedObjectAttr('ip', linkify=True, label=_('IP Address'))
     dns = attrs.TextAttr('dns', label=_('DNS'))
     port = attrs.TextAttr('port')
-    interface_template = attrs.RelatedObjectAttr('interface_template', linkify=True)
+    interface_rule = attrs.RelatedObjectAttr('interface_rule', linkify=True)
     description = attrs.TextAttr('description')
 
 
@@ -72,25 +71,29 @@ class ZabbixHostSNMPInterfacePanel(panels.ObjectAttributesPanel):
         }
 
 
-class ZabbixManagedHostTemplatePanel(panels.ObjectAttributesPanel):
+class ZabbixHostRulePanel(panels.ObjectAttributesPanel):
     name = attrs.TextAttr('name')
-    managed = attrs.BooleanAttr('managed', label=_('Enabled'))
+    enabled = attrs.BooleanAttr('enabled')
+    weight = attrs.NumericAttr('weight')
+    object_type = attrs.TextAttr('object_type', label=_('Object type'))
     server = attrs.RelatedObjectAttr('server', linkify=True)
     proxy_group = attrs.RelatedObjectAttr('proxy_group', linkify=True)
     proxy = attrs.RelatedObjectAttr('proxy', linkify=True)
     description = attrs.TextAttr('description')
 
 
-class ZabbixInterfaceTemplatePanel(panels.ObjectAttributesPanel):
+class ZabbixInterfaceRulePanel(panels.ObjectAttributesPanel):
     name = attrs.TextAttr('name')
     enabled = attrs.BooleanAttr('enabled')
+    object_type = attrs.TextAttr('object_type', label=_('Object type'))
+    server = attrs.RelatedObjectAttr('server', linkify=True)
     type = attrs.ChoiceAttr('type')
     connection = attrs.ChoiceAttr('connection')
     port = attrs.TextAttr('port')
     description = attrs.TextAttr('description')
 
 
-class ZabbixInterfaceTemplateSNMPPanel(panels.ObjectAttributesPanel):
+class ZabbixInterfaceRuleSNMPPanel(panels.ObjectAttributesPanel):
     version = attrs.ChoiceAttr('snmp_version', label=_('Version'))
     bulk = attrs.BooleanAttr('snmp_bulk', label=_('Bulk'))
     max_repetitions = attrs.NumericAttr('snmp_max_repetitions', label=_('Max repetitions'))
@@ -101,18 +104,3 @@ class ZabbixInterfaceTemplateSNMPPanel(panels.ObjectAttributesPanel):
     auth_protocol = attrs.ChoiceAttr('snmp_auth_protocol', label=_('Authentication protocol'))
     priv_protocol = attrs.ChoiceAttr('snmp_priv_protocol', label=_('Privacy protocol'))
 
-
-class ZabbixMatchCriteriaPanel(panels.ObjectAttributesPanel):
-    regions = attrs.RelatedObjectListAttr('regions', linkify=True)
-    site_groups = attrs.RelatedObjectListAttr('site_groups', linkify=True, label=_('Site groups'))
-    sites = attrs.RelatedObjectListAttr('sites', linkify=True)
-    locations = attrs.RelatedObjectListAttr('locations', linkify=True)
-    device_types = attrs.RelatedObjectListAttr('device_types', linkify=True, label=_('Device types'))
-    roles = attrs.RelatedObjectListAttr('roles', linkify=True)
-    platforms = attrs.RelatedObjectListAttr('platforms', linkify=True)
-    cluster_types = attrs.RelatedObjectListAttr('cluster_types', linkify=True, label=_('Cluster types'))
-    cluster_groups = attrs.RelatedObjectListAttr('cluster_groups', linkify=True, label=_('Cluster groups'))
-    clusters = attrs.RelatedObjectListAttr('clusters', linkify=True)
-    tenant_groups = attrs.RelatedObjectListAttr('tenant_groups', linkify=True, label=_('Tenant groups'))
-    tenants = attrs.RelatedObjectListAttr('tenants', linkify=True)
-    match_tags = attrs.RelatedObjectListAttr('match_tags', linkify=True, label=_('Match tags'))

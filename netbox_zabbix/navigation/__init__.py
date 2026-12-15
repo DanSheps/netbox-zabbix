@@ -22,8 +22,8 @@ navs = (
     (
         'Automation',
         (
-            ZabbixHostTemplate,
-            ZabbixInterfaceTemplate,
+            ZabbixHostRule,
+            ZabbixInterfaceRule,
             ZabbixRule,
         ),
     ),

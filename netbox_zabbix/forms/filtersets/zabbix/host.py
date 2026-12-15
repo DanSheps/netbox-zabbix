@@ -2,11 +2,8 @@ from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.utils.translation import gettext as _
 
-from dcim.models import DeviceRole, DeviceType, Location, Platform, Region, Site, SiteGroup
-from extras.models import Tag
 from ipam.models import IPAddress
 from netbox.forms import NetBoxModelFilterSetForm, PrimaryModelFilterSetForm
-from tenancy.models import Tenant, TenantGroup
 from utilities.forms import BOOLEAN_WITH_BLANK_CHOICES
 from utilities.forms.fields import (
     ContentTypeMultipleChoiceField,
@@ -14,7 +11,6 @@ from utilities.forms.fields import (
     TagFilterField,
 )
 from utilities.forms.rendering import FieldSet
-from virtualization.models import Cluster, ClusterGroup, ClusterType
 
 from netbox_zabbix.choices import (
     ZabbixHostInterfaceConnectionChoices,
@@ -27,14 +23,15 @@ from netbox_zabbix.choices import (
 )
 from netbox_zabbix.constants import ZABBIX_ASSIGNMENT_MODELS
 from netbox_zabbix.models import *
+from netbox_zabbix.models.zabbix.automation import HOST_RULE_OBJECT_TYPES
 
 __all__ = (
     'ZabbixHostGroupFilterForm',
     'ZabbixHostFilterForm',
     'ZabbixHostInterfaceFilterForm',
     'ZabbixHostInterfaceSNMPFilterForm',
-    'ZabbixHostTemplateFilterForm',
-    'ZabbixInterfaceTemplateFilterForm',
+    'ZabbixHostRuleFilterForm',
+    'ZabbixInterfaceRuleFilterForm',
 )
 
 
@@ -42,7 +39,7 @@ class ZabbixHostGroupFilterForm(PrimaryModelFilterSetForm):
     model = ZabbixHostGroup
     fieldsets = (
         FieldSet('q', 'filter_id', 'tag'),
-        FieldSet('server_id', 'host_template_id', 'rule_id', name=_('Attributes')),
+        FieldSet('server_id', 'rule_id', name=_('Attributes')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
 
@@ -51,12 +48,6 @@ class ZabbixHostGroupFilterForm(PrimaryModelFilterSetForm):
         required=False,
         selector=True,
         label=_('Server'),
-    )
-    host_template_id = DynamicModelMultipleChoiceField(
-        queryset=ZabbixHostTemplate.objects.all(),
-        required=False,
-        selector=True,
-        label=_('Host Template'),
     )
     rule_id = DynamicModelMultipleChoiceField(
         queryset=ZabbixRule.objects.all(),
@@ -74,7 +65,7 @@ class ZabbixHostFilterForm(PrimaryModelFilterSetForm):
         FieldSet('status', 'discovered', 'pending', 'assigned_object_type_id', name=_('Attributes')),
         FieldSet('server_id', 'group_id', 'template_id', name=_('Assignment')),
         FieldSet('proxy_group_id', 'proxy_id', name=_('Monitored By')),
-        FieldSet('host_template_id', 'rule_id', name=_('Automation')),
+        FieldSet('host_rule_id', 'rule_id', name=_('Automation')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
 
@@ -132,11 +123,11 @@ class ZabbixHostFilterForm(PrimaryModelFilterSetForm):
         query_params={'server_id': '$server_id'},
         label=_('Proxies'),
     )
-    host_template_id = DynamicModelMultipleChoiceField(
-        queryset=ZabbixHostTemplate.objects.all(),
+    host_rule_id = DynamicModelMultipleChoiceField(
+        queryset=ZabbixHostRule.objects.all(),
         required=False,
         selector=True,
-        label=_('Host Templates'),
+        label=_('Host Rules'),
     )
     rule_id = DynamicModelMultipleChoiceField(
         queryset=ZabbixRule.objects.all(),
@@ -153,7 +144,7 @@ class ZabbixHostInterfaceFilterForm(PrimaryModelFilterSetForm):
         FieldSet('q', 'filter_id', 'tag'),
         FieldSet('server_id', 'host_id', name=_('Host')),
         FieldSet('type', 'main', 'connection', 'ip_id', 'dns', 'port', name=_('Attributes')),
-        FieldSet('interface_template_id', name=_('Automation')),
+        FieldSet('interface_rule_id', name=_('Automation')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
 
@@ -199,11 +190,11 @@ class ZabbixHostInterfaceFilterForm(PrimaryModelFilterSetForm):
         required=False,
         label=_('Port'),
     )
-    interface_template_id = DynamicModelMultipleChoiceField(
-        queryset=ZabbixInterfaceTemplate.objects.all(),
+    interface_rule_id = DynamicModelMultipleChoiceField(
+        queryset=ZabbixInterfaceRule.objects.all(),
         required=False,
         selector=True,
-        label=_('Interface Template'),
+        label=_('Interface Rules'),
     )
     tag = TagFilterField(model)
 
@@ -265,106 +256,11 @@ class ZabbixHostInterfaceSNMPFilterForm(NetBoxModelFilterSetForm):
     tag = TagFilterField(model)
 
 
-MATCH_CRITERIA_FILTER_FIELDS = (
-    'region_id',
-    'site_group_id',
-    'site_id',
-    'location_id',
-    'device_type_id',
-    'role_id',
-    'platform_id',
-    'cluster_type_id',
-    'cluster_group_id',
-    'cluster_id',
-    'tenant_group_id',
-    'tenant_id',
-    'match_tag_id',
-)
-
-
-class MatchCriteriaFilterFormMixin(forms.Form):
+class HostRuleFilterFormMixin(forms.Form):
     """
-    Filters on the matching criteria shared by host and interface templates.
+    Filters shared by host and interface rules.
     """
-    region_id = DynamicModelMultipleChoiceField(
-        queryset=Region.objects.all(),
-        required=False,
-        label=_('Regions'),
-    )
-    site_group_id = DynamicModelMultipleChoiceField(
-        queryset=SiteGroup.objects.all(),
-        required=False,
-        label=_('Site Groups'),
-    )
-    site_id = DynamicModelMultipleChoiceField(
-        queryset=Site.objects.all(),
-        required=False,
-        label=_('Sites'),
-    )
-    location_id = DynamicModelMultipleChoiceField(
-        queryset=Location.objects.all(),
-        required=False,
-        label=_('Locations'),
-    )
-    device_type_id = DynamicModelMultipleChoiceField(
-        queryset=DeviceType.objects.all(),
-        required=False,
-        label=_('Device Types'),
-    )
-    role_id = DynamicModelMultipleChoiceField(
-        queryset=DeviceRole.objects.all(),
-        required=False,
-        label=_('Roles'),
-    )
-    platform_id = DynamicModelMultipleChoiceField(
-        queryset=Platform.objects.all(),
-        required=False,
-        label=_('Platforms'),
-    )
-    cluster_type_id = DynamicModelMultipleChoiceField(
-        queryset=ClusterType.objects.all(),
-        required=False,
-        label=_('Cluster Types'),
-    )
-    cluster_group_id = DynamicModelMultipleChoiceField(
-        queryset=ClusterGroup.objects.all(),
-        required=False,
-        label=_('Cluster Groups'),
-    )
-    cluster_id = DynamicModelMultipleChoiceField(
-        queryset=Cluster.objects.all(),
-        required=False,
-        label=_('Clusters'),
-    )
-    tenant_group_id = DynamicModelMultipleChoiceField(
-        queryset=TenantGroup.objects.all(),
-        required=False,
-        label=_('Tenant Groups'),
-    )
-    tenant_id = DynamicModelMultipleChoiceField(
-        queryset=Tenant.objects.all(),
-        required=False,
-        label=_('Tenants'),
-    )
-    match_tag_id = DynamicModelMultipleChoiceField(
-        queryset=Tag.objects.all(),
-        required=False,
-        label=_('Match Tags'),
-    )
-
-
-class ZabbixHostTemplateFilterForm(MatchCriteriaFilterFormMixin, PrimaryModelFilterSetForm):
-    model = ZabbixHostTemplate
-    fieldsets = (
-        FieldSet('q', 'filter_id', 'tag'),
-        FieldSet('managed', 'server_id', name=_('Attributes')),
-        FieldSet('group_id', 'template_id', name=_('Assignment')),
-        FieldSet('proxy_group_id', 'proxy_id', name=_('Monitored By')),
-        FieldSet(*MATCH_CRITERIA_FILTER_FIELDS, name=_('Matching Criteria')),
-        FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
-    )
-
-    managed = forms.NullBooleanField(
+    enabled = forms.NullBooleanField(
         required=False,
         label=_('Enabled'),
         widget=forms.Select(choices=BOOLEAN_WITH_BLANK_CHOICES),
@@ -375,20 +271,22 @@ class ZabbixHostTemplateFilterForm(MatchCriteriaFilterFormMixin, PrimaryModelFil
         selector=True,
         label=_('Server'),
     )
-    group_id = DynamicModelMultipleChoiceField(
-        queryset=ZabbixHostGroup.objects.all(),
+    object_type_id = ContentTypeMultipleChoiceField(
+        queryset=ContentType.objects.filter(HOST_RULE_OBJECT_TYPES),
         required=False,
-        selector=True,
-        query_params={'server_id': '$server_id'},
-        label=_('Host Groups'),
+        label=_('Object Type'),
     )
-    template_id = DynamicModelMultipleChoiceField(
-        queryset=ZabbixTemplate.objects.all(),
-        required=False,
-        selector=True,
-        query_params={'server_id': '$server_id'},
-        label=_('Templates'),
+
+
+class ZabbixHostRuleFilterForm(HostRuleFilterFormMixin, PrimaryModelFilterSetForm):
+    model = ZabbixHostRule
+    fieldsets = (
+        FieldSet('q', 'filter_id', 'tag'),
+        FieldSet('enabled', 'server_id', 'object_type_id', name=_('Attributes')),
+        FieldSet('proxy_group_id', 'proxy_id', name=_('Monitored By')),
+        FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
+
     proxy_group_id = DynamicModelMultipleChoiceField(
         queryset=ZabbixProxyGroup.objects.all(),
         required=False,
@@ -406,20 +304,15 @@ class ZabbixHostTemplateFilterForm(MatchCriteriaFilterFormMixin, PrimaryModelFil
     tag = TagFilterField(model)
 
 
-class ZabbixInterfaceTemplateFilterForm(MatchCriteriaFilterFormMixin, PrimaryModelFilterSetForm):
-    model = ZabbixInterfaceTemplate
+class ZabbixInterfaceRuleFilterForm(HostRuleFilterFormMixin, PrimaryModelFilterSetForm):
+    model = ZabbixInterfaceRule
     fieldsets = (
         FieldSet('q', 'filter_id', 'tag'),
-        FieldSet('enabled', 'type', 'connection', 'port', 'snmp_version', name=_('Attributes')),
-        FieldSet(*MATCH_CRITERIA_FILTER_FIELDS, name=_('Matching Criteria')),
+        FieldSet('enabled', 'server_id', 'object_type_id', name=_('Attributes')),
+        FieldSet('type', 'connection', 'port', 'snmp_version', name=_('Interface')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
     )
 
-    enabled = forms.NullBooleanField(
-        required=False,
-        label=_('Enabled'),
-        widget=forms.Select(choices=BOOLEAN_WITH_BLANK_CHOICES),
-    )
     type = forms.MultipleChoiceField(
         choices=ZabbixHostInterfaceTypeChoices,
         required=False,

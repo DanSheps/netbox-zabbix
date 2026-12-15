@@ -1,5 +1,5 @@
 """
-Database-free tests for host and host-template relationship validation.
+Database-free tests for host relationship validation.
 """
 from types import SimpleNamespace
 from unittest import mock
@@ -8,7 +8,7 @@ from django.test import SimpleTestCase
 from netbox.api.serializers import PrimaryModelSerializer
 from rest_framework import serializers
 
-from netbox_zabbix.api._serializers.zabbix.host import ZabbixHostSerializer, ZabbixHostTemplateSerializer
+from netbox_zabbix.api._serializers.zabbix.host import ZabbixHostSerializer
 
 
 class ServerRelationshipValidationTests(SimpleTestCase):
@@ -30,7 +30,7 @@ class ServerRelationshipValidationTests(SimpleTestCase):
         )
 
     def test_create_and_update_relationships(self):
-        for serializer_class in (ZabbixHostSerializer, ZabbixHostTemplateSerializer):
+        for serializer_class in (ZabbixHostSerializer,):
             for field in ('groups', 'templates'):
                 with self.subTest(serializer=serializer_class.__name__, field=field):
                     serializer = serializer_class()
@@ -46,7 +46,7 @@ class ServerRelationshipValidationTests(SimpleTestCase):
                     self.assertIn(field, error.exception.detail)
 
     def test_server_change_checks_retained_relationships(self):
-        for serializer_class in (ZabbixHostSerializer, ZabbixHostTemplateSerializer):
+        for serializer_class in (ZabbixHostSerializer,):
             with self.subTest(serializer=serializer_class.__name__):
                 serializer = serializer_class(instance=self.instance(
                     server=self.server, groups=[self.local], templates=[self.local],
@@ -59,9 +59,14 @@ class ServerRelationshipValidationTests(SimpleTestCase):
                 self.assertEqual(serializer.validate({}), {})
 
     def test_relationships_require_a_server(self):
-        for serializer_class in (ZabbixHostSerializer, ZabbixHostTemplateSerializer):
+        for serializer_class in (ZabbixHostSerializer,):
             with self.subTest(serializer=serializer_class.__name__):
                 serializer = serializer_class(instance=self.instance(groups=[self.local]))
                 with self.assertRaises(serializers.ValidationError) as error:
                     serializer.validate({})
                 self.assertIn('server', error.exception.detail)
+
+    def test_host_groups_are_optional(self):
+        self.assertFalse(ZabbixHostSerializer().fields['groups'].required)
+        data = {'server': self.server}
+        self.assertEqual(ZabbixHostSerializer().validate(data), data)

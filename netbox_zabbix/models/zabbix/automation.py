@@ -1,9 +1,10 @@
-from django.apps import apps
+from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.utils.translation import gettext as _
 
+from extras.conditions import ConditionSet
 from netbox.models import PrimaryModel
 
 from netbox_zabbix.choices.zabbix import (
@@ -17,64 +18,26 @@ from netbox_zabbix.choices.zabbix import (
 from netbox_zabbix.models.zabbix.server import ZabbixProxy, ZabbixProxyGroup, ZabbixServer
 
 __all__ = (
-    'MATCH_CRITERIA',
-    'MATCH_MODELS',
-    'ZabbixHostTemplate',
-    'ZabbixInterfaceTemplate',
-    'build_match_filter',
+    'HOST_RULE_OBJECT_MODELS',
+    'HOST_RULE_OBJECT_TYPES',
+    'ZabbixHostRule',
+    'ZabbixInterfaceRule',
     'snmp_errors',
 )
 
 
-# Models which templates can be matched against, keyed by the name used in MATCH_CRITERIA
-MATCH_MODELS = {
-    'device': 'dcim.Device',
-    'virtualmachine': 'virtualization.VirtualMachine',
-}
-
-# (criteria field, {model key: lookup on that model}, whether the criteria model is hierarchical)
-# A model without a lookup for a criterion can never match a template which uses that criterion.
-MATCH_CRITERIA = (
-    ('regions', {'device': 'site__region', 'virtualmachine': 'site__region'}, True),
-    ('site_groups', {'device': 'site__group', 'virtualmachine': 'site__group'}, True),
-    ('sites', {'device': 'site', 'virtualmachine': 'site'}, False),
-    ('locations', {'device': 'location'}, True),
-    ('device_types', {'device': 'device_type'}, False),
-    ('roles', {'device': 'role', 'virtualmachine': 'role'}, True),
-    ('platforms', {'device': 'platform', 'virtualmachine': 'platform'}, True),
-    ('cluster_types', {'device': 'cluster__type', 'virtualmachine': 'cluster__type'}, False),
-    ('cluster_groups', {'device': 'cluster__group', 'virtualmachine': 'cluster__group'}, False),
-    ('clusters', {'device': 'cluster', 'virtualmachine': 'cluster'}, False),
-    ('tenant_groups', {'device': 'tenant__group', 'virtualmachine': 'tenant__group'}, True),
-    ('tenants', {'device': 'tenant', 'virtualmachine': 'tenant'}, False),
-    ('match_tags', {'device': 'tags', 'virtualmachine': 'tags'}, False),
+# Models host and interface rules can be evaluated against: the models a Zabbix host can be assigned to
+HOST_RULE_OBJECT_MODELS = (
+    'dcim.device',
+    'dcim.virtualdevicecontext',
+    'dcim.virtualchassis',
+    'virtualization.virtualmachine',
 )
 
-
-def build_match_filter(criteria, model_key):
-    """
-    Build a Q object matching objects of the given model which satisfy all populated criteria (an object must match
-    at least one of the selected values of each populated criterion). `criteria` maps criteria field names to lists
-    of selected objects. Returns None if no criteria are populated or the model can never match.
-    """
-    q = Q()
-    populated = False
-    for field, lookups, nested in MATCH_CRITERIA:
-        selected = criteria.get(field) or []
-        if not selected:
-            continue
-        populated = True
-        lookup = lookups.get(model_key)
-        if lookup is None:
-            return None
-        if nested:
-            sub = Q()
-            for obj in selected:
-                sub |= Q(**{f'{lookup}__in': obj.get_descendants(include_self=True)})
-        else:
-            sub = Q(**{f'{lookup}__in': selected})
-        q &= sub
-    return q if populated else None
+HOST_RULE_OBJECT_TYPES = Q()
+for _label in HOST_RULE_OBJECT_MODELS:
+    _app_label, _model = _label.split('.')
+    HOST_RULE_OBJECT_TYPES |= Q(app_label=_app_label, model=_model)
 
 
 def snmp_errors(values, prefix=''):
@@ -120,149 +83,93 @@ def snmp_errors(values, prefix=''):
     return errors
 
 
-class ZabbixMatchCriteria(models.Model):
+class ZabbixMatchRule(models.Model):
     """
-    Criteria used to select the devices and virtual machines a template applies to. An object matches if it matches
-    at least one selected value of every populated criterion. A template without criteria matches nothing.
+    The object type and conditions selecting the NetBox objects a host or interface rule applies to.
     """
-    regions = models.ManyToManyField(
-        to='dcim.Region',
-        related_name='%(class)ss',
-        verbose_name=_('Regions'),
-        blank=True,
+    object_type = models.ForeignKey(
+        to=ContentType,
+        on_delete=models.CASCADE,
+        limit_choices_to=HOST_RULE_OBJECT_TYPES,
+        related_name='+',
+        verbose_name=_('Object Type'),
+        help_text=_('The type of NetBox object the conditions are evaluated against'),
     )
-    site_groups = models.ManyToManyField(
-        to='dcim.SiteGroup',
-        related_name='%(class)ss',
-        verbose_name=_('Site Groups'),
+    conditions = models.JSONField(
+        verbose_name=_('Conditions'),
+        help_text=_(
+            'A set of conditions evaluated against the REST API representation of the object, using the same '
+            'syntax as event rules. Leave empty to match all objects of the selected type.'
+        ),
         blank=True,
-    )
-    sites = models.ManyToManyField(
-        to='dcim.Site',
-        related_name='%(class)ss',
-        verbose_name=_('Sites'),
-        blank=True,
-    )
-    locations = models.ManyToManyField(
-        to='dcim.Location',
-        related_name='%(class)ss',
-        verbose_name=_('Locations'),
-        blank=True,
-    )
-    device_types = models.ManyToManyField(
-        to='dcim.DeviceType',
-        related_name='%(class)ss',
-        verbose_name=_('Device Types'),
-        blank=True,
-    )
-    roles = models.ManyToManyField(
-        to='dcim.DeviceRole',
-        related_name='%(class)ss',
-        verbose_name=_('Roles'),
-        blank=True,
-    )
-    platforms = models.ManyToManyField(
-        to='dcim.Platform',
-        related_name='%(class)ss',
-        verbose_name=_('Platforms'),
-        blank=True,
-    )
-    cluster_types = models.ManyToManyField(
-        to='virtualization.ClusterType',
-        related_name='%(class)ss',
-        verbose_name=_('Cluster Types'),
-        blank=True,
-    )
-    cluster_groups = models.ManyToManyField(
-        to='virtualization.ClusterGroup',
-        related_name='%(class)ss',
-        verbose_name=_('Cluster Groups'),
-        blank=True,
-    )
-    clusters = models.ManyToManyField(
-        to='virtualization.Cluster',
-        related_name='%(class)ss',
-        verbose_name=_('Clusters'),
-        blank=True,
-    )
-    tenant_groups = models.ManyToManyField(
-        to='tenancy.TenantGroup',
-        related_name='%(class)ss',
-        verbose_name=_('Tenant Groups'),
-        blank=True,
-    )
-    tenants = models.ManyToManyField(
-        to='tenancy.Tenant',
-        related_name='%(class)ss',
-        verbose_name=_('Tenants'),
-        blank=True,
-    )
-    match_tags = models.ManyToManyField(
-        to='extras.Tag',
-        related_name='%(class)ss',
-        verbose_name=_('Match Tags'),
-        blank=True,
+        null=True,
     )
 
     class Meta:
         abstract = True
 
-    def get_criteria(self):
-        return {field: list(getattr(self, field).all()) for field, _lookups, _nested in MATCH_CRITERIA}
+    @property
+    def model(self):
+        return self.object_type.model_class() if self.object_type_id else None
 
-    def get_matching_objects(self):
+    def get_candidates(self):
         """
-        Return {model: queryset} of the named devices and virtual machines matching this template.
+        Return the named objects of the rule's type. The conditions still need to be evaluated against them.
         """
-        criteria = self.get_criteria()
-        result = {}
-        for key, label in MATCH_MODELS.items():
-            q = build_match_filter(criteria, key)
-            if q is None:
-                continue
-            model = apps.get_model(label)
-            result[model] = model.objects.filter(q).exclude(name__isnull=True).exclude(name='').distinct()
-        return result
+        model = self.model
+        if model is None:
+            return None
+        return model.objects.exclude(name__isnull=True).exclude(name='')
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.object_type_id and (
+            f'{self.object_type.app_label}.{self.object_type.model}' not in HOST_RULE_OBJECT_MODELS
+        ):
+            errors['object_type'] = _('This rule cannot be applied to this object type.')
+        if self.conditions:
+            try:
+                ConditionSet(self.conditions)
+            except (ValueError, TypeError) as e:
+                errors['conditions'] = e
+        if errors:
+            raise ValidationError(errors)
 
 
-class ZabbixHostTemplate(ZabbixMatchCriteria, PrimaryModel):
+class ZabbixHostRule(ZabbixMatchRule, PrimaryModel):
+    """
+    Create a Zabbix host on a server for each NetBox object matching the rule's conditions, and delete the hosts it
+    created once the objects no longer match. Templates and host groups are applied to the hosts by rules.
+    """
     name = models.CharField(
         max_length=255,
         verbose_name=_('Name'),
     )
-    managed = models.BooleanField(
+    enabled = models.BooleanField(
         verbose_name=_('Enabled'),
         default=True,
-        help_text=_('If unchecked, this template is ignored during synchronization.'),
+        help_text=_('If unchecked, this rule is ignored during synchronization.'),
     )
     server = models.ForeignKey(
         to=ZabbixServer,
         on_delete=models.CASCADE,
-        related_name='host_templates',
+        related_name='host_rules',
         verbose_name=_('Zabbix Server'),
-        # Nullable only for templates created before the server was required
-        null=True,
+        help_text=_('The Zabbix server hosts are created on'),
+    )
+    weight = models.PositiveSmallIntegerField(
+        verbose_name=_('Weight'),
+        default=100,
+        help_text=_('When several host rules for a server match an object, the rule with the lowest weight creates '
+                    'the host'),
     )
 
-    # Applied to matching hosts
-    templates = models.ManyToManyField(
-        to='netbox_zabbix.ZabbixTemplate',
-        related_name='host_templates',
-        verbose_name=_('Templates'),
-        blank=True,
-    )
-    groups = models.ManyToManyField(
-        to='netbox_zabbix.ZabbixHostGroup',
-        related_name='host_templates',
-        verbose_name=_('Host Groups'),
-        blank=True,
-    )
-
-    # Applied to hosts created by this template
+    # Applied to hosts created by this rule
     proxy = models.ForeignKey(
         to=ZabbixProxy,
         on_delete=models.SET_NULL,
-        related_name='host_templates',
+        related_name='host_rules',
         verbose_name=_('Zabbix Proxy'),
         blank=True,
         null=True,
@@ -270,17 +177,21 @@ class ZabbixHostTemplate(ZabbixMatchCriteria, PrimaryModel):
     proxy_group = models.ForeignKey(
         to=ZabbixProxyGroup,
         on_delete=models.SET_NULL,
-        related_name='host_templates',
+        related_name='host_rules',
         verbose_name=_('Zabbix Proxy Group'),
         blank=True,
         null=True,
     )
 
     class Meta:
-        ordering = ('name', 'id')
-        verbose_name = 'Zabbix Host Template'
-        verbose_name_plural = 'Zabbix Host Templates'
+        ordering = ('weight', 'name', 'id')
+        verbose_name = 'Host Rule'
+        verbose_name_plural = 'Host Rules'
         constraints = [
+            models.UniqueConstraint(
+                fields=('name',),
+                name='%(app_label)s_%(class)s_name_unique',
+            ),
             models.CheckConstraint(
                 name='%(app_label)s_%(class)s_proxy_or_proxy_group',
                 condition=Q(proxy__isnull=True) | Q(proxy_group__isnull=True),
@@ -290,6 +201,13 @@ class ZabbixHostTemplate(ZabbixMatchCriteria, PrimaryModel):
 
     def __str__(self):
         return f'{self.name}'
+
+    @property
+    def rank(self):
+        """
+        Sort key used to choose between matching host rules: the lowest rank wins.
+        """
+        return (self.weight, self.name, self.pk or 0)
 
     def clean(self):
         super().clean()
@@ -305,7 +223,11 @@ class ZabbixHostTemplate(ZabbixMatchCriteria, PrimaryModel):
             raise ValidationError(errors)
 
 
-class ZabbixInterfaceTemplate(ZabbixMatchCriteria, PrimaryModel):
+class ZabbixInterfaceRule(ZabbixMatchRule, PrimaryModel):
+    """
+    Create a host interface on the Zabbix hosts of NetBox objects matching the rule's conditions, and delete the
+    interfaces it created once the objects no longer match.
+    """
     name = models.CharField(
         max_length=255,
         verbose_name=_('Name'),
@@ -313,7 +235,16 @@ class ZabbixInterfaceTemplate(ZabbixMatchCriteria, PrimaryModel):
     enabled = models.BooleanField(
         verbose_name=_('Enabled'),
         default=True,
-        help_text=_('If unchecked, this template is ignored during synchronization.'),
+        help_text=_('If unchecked, this rule is ignored during synchronization.'),
+    )
+    server = models.ForeignKey(
+        to=ZabbixServer,
+        on_delete=models.CASCADE,
+        related_name='interface_rules',
+        verbose_name=_('Zabbix Server'),
+        help_text=_('Limit the rule to hosts on this server'),
+        blank=True,
+        null=True,
     )
     type = models.CharField(
         choices=ZabbixHostInterfaceTypeChoices,
@@ -400,8 +331,8 @@ class ZabbixInterfaceTemplate(ZabbixMatchCriteria, PrimaryModel):
 
     class Meta:
         ordering = ('name', 'id')
-        verbose_name = 'Zabbix Interface Template'
-        verbose_name_plural = 'Zabbix Interface Templates'
+        verbose_name = 'Interface Rule'
+        verbose_name_plural = 'Interface Rules'
         constraints = [
             models.UniqueConstraint(
                 fields=('name',),

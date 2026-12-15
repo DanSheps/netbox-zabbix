@@ -36,8 +36,8 @@ PLUGINS_CONFIG = {
 | Zabbix Host Interface | Host interface | Two-way |
 | Zabbix Host Interface SNMP | Host interface SNMP details | Two-way |
 | Zabbix Host Macro | Host user macro | Two-way |
-| Zabbix Host Template | - (NetBox automation) | NetBox ? Zabbix |
-| Zabbix Interface Template | - (NetBox automation) | NetBox ? Zabbix |
+| Zabbix Host Rule | - (NetBox automation) | NetBox ? Zabbix |
+| Zabbix Interface Rule | - (NetBox automation) | NetBox ? Zabbix |
 | Zabbix Rule | - (NetBox automation) | NetBox ? Zabbix |
 
 All Zabbix objects are scoped to a Zabbix server and identified by their Zabbix ID (`zid`). The Zabbix host name is
@@ -45,36 +45,49 @@ the name of the assigned NetBox object.
 
 # Automation
 
-Host and interface templates enroll devices and virtual machines in Zabbix automatically. Both match objects using
-the same criteria: regions, site groups, sites, locations, device types, roles, platforms, cluster types, cluster
-groups, clusters, tenant groups, tenants and tags. An object must match at least one selected value of every
-populated criterion; regions, site groups, locations, roles, platforms and tenant groups also match their
-descendants. A template with no criteria matches nothing. Locations and device types only match devices. Objects
-without a name are never matched.
+Host and interface rules enroll devices and virtual machines in Zabbix automatically. Like [rules](#rules), each
+one is evaluated against one object type (device, virtual device context, virtual chassis or virtual machine) and a
+set of **conditions** in the [event rule](https://netboxlabs.com/docs/netbox/reference/conditions/) syntax, evaluated
+against the object's REST API representation. Empty conditions match every object of the type. Objects without a name
+are never matched.
 
-## Host Templates
+## Host Rules
 
-A host template belongs to a Zabbix server and defines host groups (at least one), templates and optionally a proxy
-or proxy group. For every enabled host template:
+A host rule belongs to the Zabbix server hosts are created on, and optionally defines a proxy or proxy group. For
+every enabled host rule:
 
-* **Create** - a matching object without a host on the template's server gets a new host, with the host groups and
-  templates of every host template it matches and the proxy/proxy group of the first (by name). The host records
-  the template that created it.
-* **Reconcile** - a matching object which already has a host gets any missing host groups and templates added.
-  Nothing is ever removed, and hosts created manually or pulled from Zabbix are never taken over.
-* **Retire** - a host created by a host template is deleted (from NetBox and Zabbix) once its object no longer
-  matches any enabled host template of that server.
+* **Create** - a matching object without a host on the rule's server gets a new host, with the proxy/proxy group of
+  the matching rule with the lowest weight (then name). The host records the rule that created it. Host groups and
+  templates are applied by [rules](#rules); a host is not pushed to Zabbix until it has at least one host group.
+* **Reconcile** - a host created by a host rule which no longer matches is handed over to another matching host rule
+  of the same server. Hosts created manually or pulled from Zabbix are never taken over.
+* **Retire** - a host created by a host rule is deleted (from NetBox and Zabbix) once its object no longer matches
+  any enabled host rule of that server.
 
-Disabling a host template stops all three actions for it; hosts it created are kept.
+Disabling a host rule stops all three actions for it; hosts it created are kept.
 
-## Interface Templates
+Host and interface rules are applied in a background job whenever an object of a supported type is created, edited
+(including tags) or deleted, whenever a host or interface rule is saved, and during every scheduled sync. Rules are
+then applied to any hosts created, in the same job.
 
-An interface template defines an interface type, connection type, port (blank for the default port of the type)
-and, for SNMP interfaces, the SNMP settings. For every Zabbix host on an enabled server whose object matches an
-enabled interface template, an interface is created using the object's primary IP address (and its DNS name for DNS
-connections; objects without them are skipped). An existing interface of the same type on the same IP address
-satisfies the template. Interfaces created by a template are kept in line with it, and are deleted once the object
-no longer matches (another interface of the same type is then made the default).
+Example: monitor all active Cisco devices (object type *DCIM > Device*):
+
+```json
+{"and": [
+  {"attr": "status.value", "value": "active"},
+  {"attr": "platform.slug", "value": "cisco-ios"}
+]}
+```
+
+## Interface Rules
+
+An interface rule defines an interface type, connection type, port (blank for the default port of the type) and, for
+SNMP interfaces, the SNMP settings. It may be limited to a Zabbix server, in which case it only applies to hosts on
+that server. For every Zabbix host on an enabled server whose object matches an enabled interface rule, an interface
+is created using the object's primary IP address (and its DNS name for DNS connections; objects without them are
+skipped). An existing interface of the same type on the same IP address satisfies the rule. Interfaces created by a
+rule are kept in line with it, and are deleted once the object no longer matches (another interface of the same type
+is then made the default).
 
 ## Rules
 
@@ -136,7 +149,7 @@ Secret values are masked in the UI and REST API.
 The **Sync Zabbix** system job runs every `sync_interval` minutes against every enabled Zabbix server, in this order:
 
 1. Pull proxy groups, proxies, templates and host groups.
-2. Apply host and interface templates (see [Automation](#automation)).
+2. Apply host and interface rules (see [Automation](#automation)).
 3. Apply rules (see [Rules](#rules)).
 4. Push every Zabbix Host that has changed in NetBox since its last sync (the host, or any of its interfaces, SNMP
    settings or macros, was modified after `last_synced`). New hosts are created in Zabbix; an existing Zabbix host with the same
@@ -149,13 +162,13 @@ Conflict handling:
 * A host modified in NetBox since its last sync is pushed (NetBox wins); otherwise Zabbix is authoritative.
 * Discovered hosts (created in Zabbix from a host prototype by low-level discovery, shown as **Discovered** on the host)
   are pull-only: they are never pushed, NetBox changes to them are overwritten on the next pull, deleting them in NetBox
-  does not delete them from Zabbix, and host/interface templates and rules do not modify them.
+  does not delete them from Zabbix, and host rules, interface rules and rules do not modify them.
 * Objects deleted in Zabbix are deleted from NetBox on the next pull.
 * Deleting a Zabbix Host, Host Interface or Host Macro in NetBox deletes it from Zabbix (via a background job).
 * SNMPv3 passphrases are only overwritten in NetBox when Zabbix returns them.
 
-Manual sync jobs can be queued from the **Sync** button on each list view; on the host and interface template
-lists it applies the templates, and on the rule list it applies all rules, then pushes the resulting changes. `manage.py testsync` runs the full
+Manual sync jobs can be queued from the **Sync** button on each list view; on the host and interface rule
+lists it applies the host and interface rules (and rules for any new hosts), and on the rule list it applies all rules, then pushes the resulting changes. `manage.py testsync` runs the full
 synchronization immediately (also when `DEBUG` is enabled, where the scheduled job is skipped).
 
 A single host can be synchronized from the host, host interface and host macro detail views (and the matching REST API
@@ -190,3 +203,12 @@ server, if there is just one). Host templates whose server cannot be determined 
 server before they are enabled again.
 
 Migration `0007` adds host macros and rules. Existing Zabbix host macros are imported on the next sync.
+
+Migration `0009` replaces host templates and interface templates with host rules and interface rules. The match
+criteria of each template are converted into conditions; regions, site groups, cluster types, cluster groups, tenant
+groups and other nested selections are expanded into the IDs of the sites, clusters, tenants etc. they contained at
+the time of the upgrade, so review the converted conditions afterwards. A template which could match both devices and
+virtual machines becomes two rules (suffixed `(Devices)` and `(Virtual Machines)`). Templates without criteria become
+disabled rules. Host templates without a server are assigned the only server, or deleted if there are several. The
+templates and host groups of host templates are dropped: create [rules](#rules) to apply them instead. Host groups are
+no longer required on Zabbix hosts.

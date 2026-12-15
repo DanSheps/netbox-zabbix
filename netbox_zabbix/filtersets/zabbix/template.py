@@ -25,17 +25,6 @@ class ZabbixTemplateFilterSet(PrimaryModelFilterSet):
         to_field_name="name",
         label=_("Server (Name)"),
     )
-    host_template_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='host_templates',
-        queryset=ZabbixHostTemplate.objects.all(),
-        label=_('Host Template (ID)'),
-    )
-    host_template = django_filters.ModelMultipleChoiceFilter(
-        field_name="host_templates__name",
-        queryset=ZabbixHostTemplate.objects.all(),
-        to_field_name="name",
-        label=_('Host Template (Name)'),
-    )
     rule_id = django_filters.ModelMultipleChoiceFilter(
         field_name='rules',
         queryset=ZabbixRule.objects.all(),
