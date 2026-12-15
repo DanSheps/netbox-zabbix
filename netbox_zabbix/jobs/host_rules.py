@@ -9,6 +9,7 @@ synchronization.
 """
 from collections import defaultdict
 
+from dcim.models import VirtualChassis
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
@@ -32,9 +33,19 @@ __all__ = (
     'ApplyZabbixHostRulesMixin',
     'desired_interface_values',
     'desired_snmp_values',
+    'get_primary_ip',
     'interface_differs',
     'snmp_differs',
 )
+
+
+def get_primary_ip(obj):
+    """
+    Return the primary IP address of a host's object; that of its master device for a virtual chassis.
+    """
+    if isinstance(obj, VirtualChassis):
+        obj = obj.master
+    return getattr(obj, 'primary_ip', None)
 
 
 def desired_interface_values(rule, obj):
@@ -42,7 +53,7 @@ def desired_interface_values(rule, obj):
     Return the interface attributes an interface rule defines for an object, or None if the object lacks the
     primary IP address (or DNS name) required.
     """
-    ip = getattr(obj, 'primary_ip', None)
+    ip = get_primary_ip(obj)
     if ip is None:
         return None
     dns = ip.dns_name or None
@@ -263,6 +274,9 @@ class ApplyZabbixHostRulesMixin:
         return created
 
     def delete_host(self, host):
+        # Discovered hosts are managed by Zabbix low-level discovery
+        if host.discovered:
+            return
         self.log.info(f'Deleting {host}: it no longer matches host rule {host.host_rule_id}')
         host.snapshot()
         host.delete()
@@ -292,7 +306,7 @@ class ApplyZabbixHostRulesMixin:
         Hand a host created by a host rule which no longer applies over to one which does. Returns whether the host
         was changed.
         """
-        if host.host_rule_id is None or host.host_rule_id in {rule.pk for rule in matched}:
+        if host.discovered or host.host_rule_id is None or host.host_rule_id in {rule.pk for rule in matched}:
             return False
         host.snapshot()
         host.host_rule = matched[0]
@@ -339,8 +353,10 @@ class ApplyZabbixHostRulesMixin:
     def retire_host(self, host, exclude=()):
         """
         Hand a host whose host rule no longer applies over to another matching host rule of its server, or delete it
-        if there is none.
+        if there is none. Discovered hosts are left alone.
         """
+        if host.discovered:
+            return
         others = sorted(
             ZabbixHostRule.objects.filter(
                 enabled=True, server_id=host.server_id, object_type_id=host.assigned_object_type_id
@@ -395,7 +411,7 @@ class ApplyZabbixHostRulesMixin:
                     self.log.error(f'Failed to apply interface rule {rule} to {host}: {e}')
                 continue
             for interface in [i for i in interfaces if i.interface_rule_id == rule.pk]:
-                self.retire_interface(interface, interfaces)
+                self.retire_interface(host, interface, interfaces)
                 affected.add(host.pk)
         return affected
 
@@ -410,7 +426,7 @@ class ApplyZabbixHostRulesMixin:
         for host in hosts:
             interfaces = list(host.interfaces.all())
             for interface in [i for i in interfaces if i.interface_rule_id == rule.pk]:
-                self.retire_interface(interface, interfaces)
+                self.retire_interface(host, interface, interfaces)
                 affected.add(host.pk)
         return affected
 
@@ -456,7 +472,7 @@ class ApplyZabbixHostRulesMixin:
             matched_ids = {rule.pk for rule in matched}
             for interface in interfaces.copy():
                 if interface.interface_rule_id is not None and interface.interface_rule_id not in matched_ids:
-                    self.retire_interface(interface, interfaces)
+                    self.retire_interface(host, interface, interfaces)
                     affected.add(host.pk)
         return affected
 
@@ -466,7 +482,9 @@ class ApplyZabbixHostRulesMixin:
         if model is None:
             return None
         queryset = model.objects.filter(pk=host.assigned_object_id)
-        if hasattr(model, 'primary_ip4'):
+        if model is VirtualChassis:
+            queryset = queryset.select_related('master__primary_ip4', 'master__primary_ip6')
+        elif hasattr(model, 'primary_ip4'):
             queryset = queryset.select_related('primary_ip4', 'primary_ip6')
         obj = queryset.first()
         if obj is None or not getattr(obj, 'name', None):
@@ -477,6 +495,9 @@ class ApplyZabbixHostRulesMixin:
         """
         Create or update the interface an interface rule defines for a host. Returns whether anything was changed.
         """
+        # Discovered hosts are managed by Zabbix low-level discovery
+        if host.discovered:
+            return False
         values = desired_interface_values(rule, obj)
         if values is None:
             self.log.debug(f'Not applying interface rule {rule} to {host}: no primary IP address/DNS name')
@@ -542,7 +563,10 @@ class ApplyZabbixHostRulesMixin:
         snmp.save()
         return True
 
-    def retire_interface(self, interface, interfaces):
+    def retire_interface(self, host, interface, interfaces):
+        # Discovered hosts are managed by Zabbix low-level discovery
+        if host.discovered:
+            return
         self.log.info(f'Deleting interface {interface}: it no longer matches interface rule '
                       f'{interface.interface_rule_id}')
         interfaces.remove(interface)

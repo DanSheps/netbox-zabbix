@@ -138,6 +138,11 @@ class ZabbixRule(JobsMixin, PrimaryModel):
         blank=True,
     )
 
+    clone_fields = (
+        'enabled', 'server', 'object_type', 'conditions', 'weight', 'macro', 'macro_value', 'macro_type',
+        'templates', 'groups',
+    )
+
     class Meta:
         ordering = ('weight', 'name', 'id')
         verbose_name = 'Rule'

@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase
 from netaddr import IPNetwork
 
+from dcim.models import VirtualChassis
 from ipam.models import IPAddress
 
 from netbox_zabbix.choices import *
@@ -16,6 +17,7 @@ from netbox_zabbix.jobs.host_rules import (
     ApplyZabbixHostRulesMixin,
     desired_interface_values,
     desired_snmp_values,
+    get_primary_ip,
     interface_differs,
     snmp_differs,
 )
@@ -209,6 +211,7 @@ class SingleHostRuleTests(SimpleTestCase):
     def host(self, object_id, server_id=1):
         return SimpleNamespace(
             pk=object_id * 10, server_id=server_id, assigned_object_type_id=5, assigned_object_id=object_id,
+            discovered=False,
         )
 
     def run_rule(self, rule, objs, own_hosts, existing_ids):
@@ -289,7 +292,7 @@ class SingleInterfaceRuleTests(SimpleTestCase):
     def host(self, *interfaces, server_id=1, object_type_id=5):
         return SimpleNamespace(
             pk=server_id, server_id=server_id, assigned_object_type_id=object_type_id, assigned_object_id=1,
-            interfaces=SimpleNamespace(all=lambda: list(interfaces)),
+            discovered=False, interfaces=SimpleNamespace(all=lambda: list(interfaces)),
         )
 
     def run_rule(self, rule, hosts, evaluate=lambda rule, obj: True):
@@ -365,6 +368,19 @@ class InterfaceComparisonTests(SimpleTestCase):
         obj = SimpleNamespace(primary_ip=None)
         self.assertIsNone(desired_interface_values(self.rule(), obj))
 
+    def test_virtual_chassis_uses_master_primary_ip(self):
+        master = SimpleNamespace(primary_ip=self.ip)
+        with mock.patch.object(VirtualChassis, 'master', None):
+            chassis = VirtualChassis(pk=1, name='vc')
+            chassis.master = master
+            self.assertIs(get_primary_ip(chassis), self.ip)
+            self.assertEqual(desired_interface_values(self.rule(), chassis)['ip'], self.ip)
+            chassis.master = None
+            self.assertIsNone(desired_interface_values(self.rule(), chassis))
+
+    def test_other_objects_use_primary_ip(self):
+        self.assertIs(get_primary_ip(SimpleNamespace(primary_ip=self.ip)), self.ip)
+
     def test_dns_connection_requires_dns_name(self):
         obj = SimpleNamespace(primary_ip=self.ip)
         rule = self.rule(connection=ZabbixHostInterfaceConnectionChoices.DNS)
@@ -425,6 +441,7 @@ class InterfaceRuleTests(SimpleTestCase):
         return SimpleNamespace(
             pk=1,
             server_id=server_id,
+            discovered=False,
             assigned_object_type_id=5,
             assigned_object_id=1,
             interfaces=SimpleNamespace(all=lambda: list(interfaces)),

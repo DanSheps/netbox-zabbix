@@ -112,21 +112,23 @@ class ApplyZabbixRulesMixin:
 
     @staticmethod
     def get_rule_matches(**filters):
-        # Matches on disabled servers are left alone
+        # Matches on disabled servers and on discovered hosts (which are never pushed) are left alone
         return list(
             ZabbixRuleMatch.objects.filter(**filters)
             .exclude(host__server__enabled=False)
+            .exclude(host__discovered=True)
             .select_related('rule', 'host', 'macro')
         )
 
     def get_candidates(self, rule):
         """
-        Return the objects of the rule's type which have (or lead to) a Zabbix host on an enabled server.
+        Return the objects of the rule's type which have (or lead to) a non-discovered Zabbix host on an enabled
+        server.
         """
         query = Q()
         for path in get_rule_host_paths(rule.model):
             prefix = f'{path}__' if path else ''
-            lookup = {f'{prefix}zabbix_hosts__server__enabled': True}
+            lookup = {f'{prefix}zabbix_hosts__server__enabled': True, f'{prefix}zabbix_hosts__discovered': False}
             if rule.server_id:
                 lookup[f'{prefix}zabbix_hosts__server'] = rule.server_id
             query |= Q(**lookup)
@@ -253,7 +255,7 @@ class ApplyZabbixRulesMixin:
             return True
         try:
             data = self.serialize(obj)
-            self.log.debug(f'Evaluating rule {rule} for {obj}: {data}')
+            # self.log.debug(f'Evaluating rule {rule} for {obj}: {data}')
         except Exception as e:
             self.log.warning(f'Failed to serialize {obj} for rule {rule}: {e}')
             return False

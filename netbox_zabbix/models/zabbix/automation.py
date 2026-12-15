@@ -191,6 +191,8 @@ class ZabbixHostRule(JobsMixin, ZabbixMatchRule, PrimaryModel):
         null=True,
     )
 
+    clone_fields = ('enabled', 'server', 'object_type', 'conditions', 'weight', 'proxy', 'proxy_group')
+
     class Meta:
         ordering = ('weight', 'name', 'id')
         verbose_name = 'Host Rule'
@@ -345,6 +347,13 @@ class ZabbixInterfaceRule(JobsMixin, ZabbixMatchRule, PrimaryModel):
         'auth_passphrase',
         'priv_protocol',
         'priv_passphrase',
+    )
+
+    # SNMP community strings and passphrases are omitted so they aren't exposed in the clone URL
+    clone_fields = (
+        'enabled', 'server', 'object_type', 'conditions', 'type', 'connection', 'port', 'snmp_version',
+        'snmp_bulk', 'snmp_max_repetitions', 'snmp_context_name', 'snmp_security_name', 'snmp_security_level',
+        'snmp_auth_protocol', 'snmp_priv_protocol',
     )
 
     class Meta:
