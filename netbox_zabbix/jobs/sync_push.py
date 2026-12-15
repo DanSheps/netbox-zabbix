@@ -24,7 +24,7 @@ from netbox_zabbix.choices.zabbix import (
     ZabbixHostStatusChoices,
 )
 from netbox_zabbix.constants import ZABBIX_HOST_FLAG_DISCOVERED
-from netbox_zabbix.jobs.common import get_zabbix_api, pop_deferred_deletions
+from netbox_zabbix.jobs.common import get_zabbix_api, job_event_tracking, pop_deferred_deletions
 from netbox_zabbix.jobs.mixins import JobInstanceMixin
 from netbox_zabbix.models import (
     ZabbixHost,
@@ -70,11 +70,23 @@ def delete_zabbix_object(server, api_name, zid, log=logger):
     """
     if api_name not in DELETE_ID_PARAMETERS:
         raise ValueError(f'Unsupported Zabbix object type: {api_name}')
-    endpoint = getattr(get_zabbix_api(server), api_name)
-    if not endpoint.get(**{DELETE_ID_PARAMETERS[api_name]: [str(zid)], 'output': 'extend'}):
+    api = get_zabbix_api(server)
+    endpoint = getattr(api, api_name)
+    existing = endpoint.get(**{DELETE_ID_PARAMETERS[api_name]: [str(zid)], 'output': 'extend'})
+    if not existing:
         log.info(f'{api_name} {zid} no longer exists on Zabbix server {server}')
         return
-    endpoint.delete(str(zid))
+    if api_name == 'hostinterface':
+        # Zabbix 8.0 removed hostinterface.delete; replace the host's interfaces with all but this one instead
+        hostid = str(existing[0]['hostid'])
+        remaining = [
+            {'interfaceid': str(entry['interfaceid'])}
+            for entry in api.hostinterface.get(hostids=[hostid], output=['interfaceid'])
+            if str(entry['interfaceid']) != str(zid)
+        ]
+        api.host.update(hostid=hostid, interfaces=remaining)
+    else:
+        endpoint.delete(str(zid))
     log.info(f'Deleted {api_name} {zid} from Zabbix server {server}')
 
 
@@ -286,19 +298,40 @@ class PushZabbixHostsMixin:
         ZabbixHost.objects.filter(pk=host.pk).update(last_synced=timezone.now())
 
     def push_interfaces(self, api, host, interfaces):
+        """
+        Replace the host's interfaces using host.update, as Zabbix 8.0 removed the hostinterface write methods.
+        Interfaces which exist in Zabbix but are not tracked in NetBox are preserved unchanged.
+        """
         remote = {
             int(entry['interfaceid']): entry
             for entry in api.hostinterface.get(hostids=[str(host.zid)], output='extend')
         }
-        # Update existing interfaces before creating new ones, so that "main" interface changes are applied first
-        for interface in sorted(interfaces, key=lambda i: i.zid not in remote):
+        payloads = []
+        main_types = set()
+        for interface in interfaces:
             data = self.build_interface(interface)
             if interface.zid in remote:
-                api.hostinterface.update(interfaceid=str(interface.zid), **data)
+                data['interfaceid'] = str(interface.zid)
             else:
-                result = api.hostinterface.create(hostid=str(host.zid), **data)
-                interface.zid = int(result['interfaceids'][0])
-                ZabbixHostInterface.objects.filter(pk=interface.pk).update(zid=interface.zid)
+                interface.zid = None
+            if data['main'] == '1':
+                main_types.add(str(data['type']))
+            payloads.append(data)
+
+        tracked = {interface.zid for interface in interfaces if interface.zid is not None}
+        for zid, entry in remote.items():
+            if zid in tracked:
+                continue
+            data = {'interfaceid': str(zid)}
+            # Zabbix allows only one default interface per type
+            if str(entry.get('main')) == '1' and str(entry.get('type')) in main_types:
+                data['main'] = '0'
+            payloads.append(data)
+
+        if not payloads:
+            return
+        api.host.update(hostid=str(host.zid), interfaces=payloads)
+        self.link_interfaces(api, host, [i for i in interfaces if i.zid is None], known=remote.keys())
 
     def push_macros(self, api, host):
         macros = list(host.macros.all())
@@ -324,12 +357,15 @@ class PushZabbixHostsMixin:
                 macro.zid = int(result['hostmacroids'][0])
                 ZabbixHostMacro.objects.filter(pk=macro.pk).update(zid=macro.zid)
 
-    def link_interfaces(self, api, host, interfaces):
+    def link_interfaces(self, api, host, interfaces, known=()):
         """
-        Record the Zabbix IDs of interfaces created along with a host.
+        Record the Zabbix IDs of newly created interfaces. Zabbix interfaces with IDs in `known` are not matched.
         """
+        if not interfaces:
+            return
+        known = {int(zid) for zid in known}
         remote = api.hostinterface.get(hostids=[str(host.zid)], output='extend')
-        unmatched = list(remote)
+        unmatched = [entry for entry in remote if int(entry['interfaceid']) not in known]
         for interface in interfaces:
             data = self.build_interface(interface)
             for entry in unmatched:
@@ -350,7 +386,8 @@ class ManualPushZabbixHosts(PushZabbixHostsMixin, JobInstanceMixin, JobRunner):
         description = 'Push hosts with pending changes in NetBox to Zabbix'
 
     def run(self, *args, **kwargs):
-        self.push_hosts()
+        with job_event_tracking(self.job):
+            self.push_hosts()
 
 
 class DeleteZabbixObject(JobRunner):

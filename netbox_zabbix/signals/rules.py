@@ -1,7 +1,9 @@
 """
 Re-evaluate rules when the objects they apply to change.
 
-Changes are collected per transaction and evaluated by a single ApplyZabbixRules job once the transaction commits.
+Jobs are queued directly from the signal handlers on behalf of the requesting user. Job.enqueue() records the job
+within the caller's transaction and only hands it to the task queue once that transaction commits, so a rolled back
+change queues nothing. Changes made within one transaction are collected into a single ApplyZabbixRules job.
 """
 import threading
 from functools import lru_cache
@@ -11,7 +13,7 @@ from django.db import transaction
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
-from netbox_zabbix.jobs.common import is_pulling
+from netbox_zabbix.jobs.common import get_request_user, is_pulling
 from netbox_zabbix.models import ZabbixHost, ZabbixRule, ZabbixServer
 from netbox_zabbix.models.zabbix.rules import get_rule_models
 
@@ -49,30 +51,38 @@ def _has_rules(model):
 
 
 class _Batch:
+    """
+    A pending ApplyZabbixRules job, whose `objects` argument is extended in place until the job is handed to the task
+    queue when the transaction commits.
+    """
 
-    def __init__(self):
-        self.objects = set()
+    def __init__(self, job, objects):
+        self.job = job
+        self.objects = objects
+        self.keys = {tuple(obj) for obj in objects}
 
-    def flush(self):
-        if getattr(_local, 'batch', None) is self:
-            _local.batch = None
-        if self.objects:
-            _enqueue(self.objects)
+    def add(self, key):
+        if key not in self.keys:
+            self.keys.add(key)
+            self.objects.append(list(key))
 
 
-def _enqueue(objects):
+def _enqueue(keys):
     from netbox_zabbix.jobs.rules import ApplyZabbixRules
 
-    ApplyZabbixRules.enqueue(objects=[list(key) for key in sorted(objects)])
+    objects = [list(key) for key in sorted(keys)]
+    return _Batch(ApplyZabbixRules.enqueue(user=get_request_user(), objects=objects), objects)
 
 
-def _is_registered(connection, batch):
-    return any(entry[1] == batch.flush for entry in connection.run_on_commit)
+def _is_pending(connection, batch):
+    # A commit runs (and a rollback discards) the job's on-commit callback; either ends the batch
+    return any(getattr(entry[1], 'keywords', {}).get('job') is batch.job for entry in connection.run_on_commit)
 
 
 def queue_object(content_type_id, object_id):
     """
-    Queue an object for rule evaluation once the current transaction commits (or immediately outside one).
+    Queue an object for rule evaluation. Within a transaction, objects are added to the job already queued by that
+    transaction, if any.
     """
     key = (content_type_id, object_id)
     connection = transaction.get_connection()
@@ -81,14 +91,10 @@ def queue_object(content_type_id, object_id):
         return
 
     batch = getattr(_local, 'batch', None)
-    # A rolled back transaction discards its on-commit callbacks, and with them the batch
-    if batch is not None and _is_registered(connection, batch):
-        batch.objects.add(key)
+    if batch is not None and _is_pending(connection, batch):
+        batch.add(key)
         return
-    batch = _Batch()
-    batch.objects.add(key)
-    _local.batch = batch
-    transaction.on_commit(batch.flush)
+    _local.batch = _enqueue({key})
 
 
 def _queue_instance(instance):
@@ -137,7 +143,7 @@ def handle_rule_saved(sender, instance, **kwargs):
         return
     from netbox_zabbix.jobs.rules import ApplyZabbixRules
 
-    transaction.on_commit(lambda: ApplyZabbixRules.enqueue(instance=instance))
+    ApplyZabbixRules.enqueue(instance=instance, user=get_request_user())
 
 
 @receiver(pre_delete, sender=ZabbixRule)
@@ -153,4 +159,4 @@ def handle_rule_deleted(sender, instance, origin=None, **kwargs):
     for match in engine.get_rule_matches(rule=instance):
         affected |= engine.retire_match(match)
     if affected:
-        transaction.on_commit(ManualPushZabbixHosts.enqueue)
+        ManualPushZabbixHosts.enqueue(user=get_request_user())

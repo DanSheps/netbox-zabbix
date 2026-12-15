@@ -5,12 +5,14 @@ import uuid
 from zabbix_utils import ZabbixAPI
 
 from core.choices import ObjectChangeActionChoices
+from netbox.context import current_request
 from netbox.context_managers import event_tracking
 from utilities.request import NetBoxFakeRequest
 
 __all__ = (
     'defer_deletion',
     'deferred_deletions',
+    'get_request_user',
     'get_zabbix_api',
     'has_changes',
     'is_pulling',
@@ -40,6 +42,17 @@ def is_pulling():
     return _pulling.get()
 
 
+def get_request_user():
+    """
+    Return the authenticated user of the current request (a web/API request, or the request a job runs under), so
+    that jobs queued on their behalf record their changes against that user. Returns None outside a request.
+    """
+    user = getattr(current_request.get(), 'user', None)
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return None
+    return user
+
+
 @contextlib.contextmanager
 def deferred_deletions():
     """
@@ -56,8 +69,9 @@ def deferred_deletions():
         if pending:
             from netbox_zabbix.jobs.sync_push import DeleteZabbixObject
 
+            user = get_request_user()
             for server_id, api_name, zid in pending:
-                DeleteZabbixObject.enqueue(server_id=server_id, api_name=api_name, zid=zid)
+                DeleteZabbixObject.enqueue(user=user, server_id=server_id, api_name=api_name, zid=zid)
 
 
 def defer_deletion(server_id, api_name, zid):
