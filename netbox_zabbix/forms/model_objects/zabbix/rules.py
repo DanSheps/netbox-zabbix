@@ -14,7 +14,7 @@ from utilities.forms.rendering import FieldSet
 
 from netbox_zabbix.choices import ZabbixHostMacroTypeChoices
 from netbox_zabbix.models import *
-from netbox_zabbix.models.zabbix.rules import ZABBIX_RULE_OBJECT_TYPES
+from netbox_zabbix.models.zabbix.rules import DISCOVERED_CONFLICT_MESSAGE, ZABBIX_RULE_OBJECT_TYPES
 
 __all__ = (
     'ZabbixHostMacroForm',
@@ -82,6 +82,13 @@ class ZabbixRuleForm(PrimaryModelForm):
             '{"attr": "cable", "value": null, "negate": true}]}</code>. Leave empty to match all objects.'
         ),
     )
+    match_discovered = forms.BooleanField(
+        required=False,
+        label=_('Match discovered hosts'),
+        help_text=_(
+            'Also apply the rule to discovered hosts. Templates and host groups cannot be applied to discovered hosts.'
+        ),
+    )
     macro_type = forms.ChoiceField(
         choices=ZabbixHostMacroTypeChoices,
         initial=ZabbixHostMacroTypeChoices.TEXT,
@@ -105,7 +112,7 @@ class ZabbixRuleForm(PrimaryModelForm):
 
     fieldsets = (
         FieldSet('name', 'enabled', 'weight', 'description', 'tags', name=_('Rule')),
-        FieldSet('object_type', 'server', 'conditions', name=_('Scope')),
+        FieldSet('object_type', 'server', 'conditions', 'match_discovered', name=_('Scope')),
         FieldSet('macro', 'macro_value', 'macro_type', name=_('Macro')),
         FieldSet('templates', 'groups', name=_('Templates & Host Groups')),
     )
@@ -119,6 +126,7 @@ class ZabbixRuleForm(PrimaryModelForm):
             'server',
             'object_type',
             'conditions',
+            'match_discovered',
             'macro',
             'macro_value',
             'macro_type',
@@ -149,4 +157,8 @@ class ZabbixRuleForm(PrimaryModelForm):
                 self.add_error('groups', _('All host groups must belong to the selected Zabbix server.'))
         if not (self.cleaned_data.get('macro') or templates or groups):
             raise forms.ValidationError(_('A rule must set a macro, templates and/or host groups.'))
+        if self.cleaned_data.get('match_discovered'):
+            values = {name: self.cleaned_data.get(name) for name in ZabbixRule.get_discovered_excluded_m2m_fields()}
+            for name in ZabbixRule.get_discovered_conflicts(values):
+                self.add_error(name, DISCOVERED_CONFLICT_MESSAGE)
         return self.cleaned_data

@@ -87,7 +87,8 @@ Example: monitor all active Cisco devices (object type *DCIM > Device*):
 An interface rule defines an interface type, connection type, port (blank for the default port of the type) and, for
 SNMP interfaces, the SNMP settings. It may be limited to a Zabbix server, in which case it only applies to hosts on
 that server. For every Zabbix host on an enabled server whose object matches an enabled interface rule, an interface
-is created using the object's primary IP address (and its DNS name for DNS connections; objects without them are
+is created using the object's primary IP address (that of the master device for a virtual chassis; and its DNS name
+for DNS connections; objects without them are
 skipped). An existing interface of the same type on the same IP address satisfies the rule. Interfaces created by a
 rule are kept in line with it, and are deleted once the object no longer matches (another interface of the same type
 is then made the default). Disabling or deleting an interface rule deletes the interfaces it created.
@@ -116,6 +117,11 @@ taken over by the rule.
 **Templates and host groups** require the rule to be limited to a Zabbix server. Only templates and host groups that
 a rule added are removed again; ones the host already had are left alone, and a host's last host group is never
 removed.
+
+**Discovered hosts** - rules only apply to discovered hosts if **Match discovered hosts** is enabled. Zabbix manages the
+templates and host groups of discovered hosts, so a rule matching discovered hosts can only set a macro; it cannot have
+templates or host groups. When a rule no longer matches a discovered host (including when a host becomes discovered,
+or the option is disabled), the macro it set is removed.
 
 Rules are re-evaluated in a background job whenever a relevant object is created, edited (including tags) or deleted
 ? editing a device also re-evaluates rules for its interfaces and modules ? as well as when a rule is saved, a Zabbix
@@ -155,7 +161,8 @@ The **Sync Zabbix** system job runs every `sync_interval` minutes against every 
 2. Apply host and interface rules (see [Automation](#automation)).
 3. Apply rules (see [Rules](#rules)).
 4. Push every Zabbix Host that has changed in NetBox since its last sync (the host, or any of its interfaces, SNMP
-   settings or macros, was modified after `last_synced`). New hosts are created in Zabbix; an existing Zabbix host with the same
+   settings or macros, was modified after `last_synced`; only macro changes count for discovered hosts). New hosts are
+   created in Zabbix; an existing Zabbix host with the same
    name is adopted.
 5. Pull hosts, host interfaces and host macros. Hosts that still have pending NetBox changes (e.g. because the push failed) are
    skipped, so NetBox changes are never overwritten before they reach Zabbix.
@@ -164,8 +171,9 @@ Conflict handling:
 
 * A host modified in NetBox since its last sync is pushed (NetBox wins); otherwise Zabbix is authoritative.
 * Discovered hosts (created in Zabbix from a host prototype by low-level discovery, shown as **Discovered** on the host)
-  are pull-only: they are never pushed, NetBox changes to them are overwritten on the next pull, deleting them in NetBox
-  does not delete them from Zabbix, and host rules, interface rules and rules do not modify them.
+  are managed by Zabbix: only their macros are pushed (and macro deletions propagated), other NetBox changes to them
+  are overwritten on the next pull, deleting them in NetBox does not delete them from Zabbix, host and interface rules
+  do not modify them, and rules only set macros on them when set to match discovered hosts.
 * Objects deleted in Zabbix are deleted from NetBox on the next pull.
 * Deleting a Zabbix Host, Host Interface or Host Macro in NetBox deletes it from Zabbix (via a background job).
 * SNMPv3 passphrases are only overwritten in NetBox when Zabbix returns them.
@@ -180,7 +188,8 @@ endpoints, which also include host interface SNMP). These act on the related hos
 * **Sync Host** button / `POST <endpoint>/<id>/sync/`: enqueue a sync job (push, then pull) for the host. The API
   returns the job; an already enqueued sync job for the host is reused instead of queuing another. Requires the view
   permission on the object and the change permission on the host (API: write-enabled token), and the host must have
-  pending changes, not be discovered and belong to an enabled Zabbix server (otherwise `400`/an error message).
+  pending changes and belong to an enabled Zabbix server (otherwise `400`/an error message). Only the macros of a
+  discovered host are pushed.
 * **Pending Changes** tab / `GET <endpoint>/<id>/pending-changes/`: list the changelog entries of the host, its
   interfaces, SNMP settings and macros recorded since the host was last synchronized. Requires the view permission on
   the object and on changelog entries.

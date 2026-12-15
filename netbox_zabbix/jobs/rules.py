@@ -4,7 +4,9 @@ Apply rules.
 A rule evaluates a set of conditions against NetBox objects of one type (devices, interfaces, virtual machines, ...)
 and applies a macro, templates and/or host groups to the Zabbix hosts of matching objects. What a rule applied to a
 host is recorded as a ZabbixRuleMatch so that it, and only it, can be removed again once the object no longer matches.
-Changes made here are pushed to Zabbix by the push step of the synchronization.
+Rules apply to discovered hosts only if they are set to match them, and never change the fields Zabbix manages for
+discovered hosts (see ZabbixRule.DISCOVERED_EXCLUDED_FIELDS). Changes made here are pushed to Zabbix by the push step of
+the synchronization.
 """
 
 import logging
@@ -112,23 +114,24 @@ class ApplyZabbixRulesMixin:
 
     @staticmethod
     def get_rule_matches(**filters):
-        # Matches on disabled servers and on discovered hosts (which are never pushed) are left alone
+        # Matches on disabled servers are left alone
         return list(
             ZabbixRuleMatch.objects.filter(**filters)
             .exclude(host__server__enabled=False)
-            .exclude(host__discovered=True)
             .select_related('rule', 'host', 'macro')
         )
 
     def get_candidates(self, rule):
         """
-        Return the objects of the rule's type which have (or lead to) a non-discovered Zabbix host on an enabled
-        server.
+        Return the objects of the rule's type which have (or lead to) a Zabbix host on an enabled server. Objects
+        with only discovered hosts are candidates only if the rule matches discovered hosts.
         """
         query = Q()
         for path in get_rule_host_paths(rule.model):
             prefix = f'{path}__' if path else ''
-            lookup = {f'{prefix}zabbix_hosts__server__enabled': True, f'{prefix}zabbix_hosts__discovered': False}
+            lookup = {f'{prefix}zabbix_hosts__server__enabled': True}
+            if not rule.match_discovered:
+                lookup[f'{prefix}zabbix_hosts__discovered'] = False
             if rule.server_id:
                 lookup[f'{prefix}zabbix_hosts__server'] = rule.server_id
             query |= Q(**lookup)
@@ -271,8 +274,10 @@ class ApplyZabbixRulesMixin:
             target = _follow(obj, path)
             if target is None or not hasattr(target, 'zabbix_hosts'):
                 continue
-            # Discovered hosts are managed by Zabbix low-level discovery and are never pushed
-            queryset = target.zabbix_hosts.filter(server__enabled=True, discovered=False).select_related('server')
+            # Discovered hosts are managed by Zabbix low-level discovery; only rules matching them apply to them
+            queryset = target.zabbix_hosts.filter(server__enabled=True).select_related('server')
+            if not rule.match_discovered:
+                queryset = queryset.filter(discovered=False)
             if rule.server_id:
                 queryset = queryset.filter(server_id=rule.server_id)
             for host in queryset:
@@ -314,10 +319,19 @@ class ApplyZabbixRulesMixin:
                 self.log.error(f'Failed to apply rule {rule} to {host}: {e}')
         return affected
 
+    @staticmethod
+    def can_apply(host, field):
+        """
+        Return whether rules may change a field of a host. Zabbix manages some fields of discovered hosts (see
+        ZabbixRule.DISCOVERED_EXCLUDED_FIELDS).
+        """
+        return not host.discovered or field not in ZabbixRule.DISCOVERED_EXCLUDED_FIELDS
+
     def apply_match(self, match, rule, obj, host):
-        changed = self.apply_macro(match, rule, obj, host)
+        changed = self.apply_macro(match, rule, obj, host) if self.can_apply(host, 'macro') else False
         for field in RULE_M2M_FIELDS:
-            changed |= self.apply_related(match, rule, host, field)
+            if self.can_apply(host, field):
+                changed |= self.apply_related(match, rule, host, field)
         return changed
 
     def retire_match(self, match):
@@ -327,6 +341,8 @@ class ApplyZabbixRulesMixin:
         host = match.host
         changed = False
         for field in RULE_M2M_FIELDS:
+            if not self.can_apply(host, field):
+                continue
             recorded = set(getattr(match, field).all())
             if recorded:
                 changed |= self.release_related(match, host, field, recorded)

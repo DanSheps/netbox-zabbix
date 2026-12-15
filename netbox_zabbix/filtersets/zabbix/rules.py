@@ -49,7 +49,7 @@ class ZabbixRuleFilterSet(PrimaryModelFilterSet):
 
     class Meta:
         model = ZabbixRule
-        fields = ['id', 'q', 'name', 'enabled', 'weight', 'macro', 'description']
+        fields = ['id', 'q', 'name', 'enabled', 'match_discovered', 'weight', 'macro', 'description']
 
     def search(self, queryset, name, value):
         if not value.strip():

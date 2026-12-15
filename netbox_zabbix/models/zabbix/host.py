@@ -148,8 +148,8 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
         editable=False,
         verbose_name=_('Discovered'),
         help_text=_(
-            'Created in Zabbix from a host prototype by low-level discovery. Discovered hosts are only pulled from '
-            'Zabbix; changes made in NetBox are never pushed.'
+            'Created in Zabbix from a host prototype by low-level discovery. Discovered hosts are pulled from Zabbix; '
+            'only changes to their macros made in NetBox are pushed.'
         ),
     )
     host_rule = models.ForeignKey(
@@ -242,15 +242,19 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
     def pending_changes_q(cls):
         """
         Q object matching hosts which have been modified in NetBox (directly, or via one of their interfaces, SNMP
-        settings or macros) since they were last synchronized with Zabbix. Discovered hosts are never pushed, so they
-        never have pending changes.
+        settings or macros) since they were last synchronized with Zabbix. Only the macros of discovered hosts are
+        pushed, so only changes to their macros are pending.
         """
-        return Q(discovered=False) & (
-            Q(last_synced__isnull=True)
-            | Q(last_updated__gt=F('last_synced'))
-            | Q(interfaces__last_updated__gt=F('last_synced'))
-            | Q(interfaces__snmp__last_updated__gt=F('last_synced'))
-            | Q(macros__last_updated__gt=F('last_synced'))
+        return (
+            Q(discovered=False) & (
+                Q(last_synced__isnull=True)
+                | Q(last_updated__gt=F('last_synced'))
+                | Q(interfaces__last_updated__gt=F('last_synced'))
+                | Q(interfaces__snmp__last_updated__gt=F('last_synced'))
+                | Q(macros__last_updated__gt=F('last_synced'))
+            )
+        ) | (
+            Q(discovered=True, zid__isnull=False) & Q(macros__last_updated__gt=F('last_synced'))
         )
 
     @property
@@ -270,8 +274,6 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
         """
         Return the reason this host cannot be synchronized on demand, or None if it can.
         """
-        if self.discovered:
-            return _('Discovered hosts are managed by Zabbix and are never pushed.')
         if not self.server.enabled:
             return _('The Zabbix server for this host is disabled.')
         if not self.has_pending_changes:
@@ -281,19 +283,22 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
     def get_pending_objectchanges(self):
         """
         Return the change records of this host, its interfaces, SNMP settings and macros made since it was last
-        synchronized with Zabbix. Discovered hosts are never pushed, so they never have pending changes.
+        synchronized with Zabbix. Only the macros of discovered hosts are pushed, so only their changes are pending.
         """
         from core.models import ObjectChange
 
-        if self.pk is None or self.discovered:
+        if self.pk is None:
             return ObjectChange.objects.none()
-        interfaces = self.interfaces.values_list('pk', flat=True)
-        objects = (
-            (ZabbixHost, [self.pk]),
-            (ZabbixHostInterface, interfaces),
-            (ZabbixHostInterfaceSNMP, ZabbixHostInterfaceSNMP.objects.filter(interface__host=self).values('pk')),
-            (ZabbixHostMacro, self.macros.values('pk')),
-        )
+        if self.discovered:
+            objects = ((ZabbixHostMacro, self.macros.values('pk')),)
+        else:
+            interfaces = self.interfaces.values_list('pk', flat=True)
+            objects = (
+                (ZabbixHost, [self.pk]),
+                (ZabbixHostInterface, interfaces),
+                (ZabbixHostInterfaceSNMP, ZabbixHostInterfaceSNMP.objects.filter(interface__host=self).values('pk')),
+                (ZabbixHostMacro, self.macros.values('pk')),
+            )
         query = Q()
         for model, pks in objects:
             query |= Q(changed_object_type=ContentType.objects.get_for_model(model), changed_object_id__in=pks)

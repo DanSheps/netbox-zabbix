@@ -58,6 +58,9 @@ class ZabbixRuleTable(PrimaryModelTable):
     object_type = columns.ContentTypeColumn(
         verbose_name=_('Object Type'),
     )
+    match_discovered = columns.BooleanColumn(
+        verbose_name=_('Match Discovered'),
+    )
     macro_type = columns.ChoiceFieldColumn(
         verbose_name=_('Macro Type'),
     )
@@ -79,6 +82,7 @@ class ZabbixRuleTable(PrimaryModelTable):
             'weight',
             'server',
             'object_type',
+            'match_discovered',
             'macro',
             'macro_value',
             'macro_type',

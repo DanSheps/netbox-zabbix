@@ -150,13 +150,20 @@ m2m_changed.connect(handle_object_tags_changed, dispatch_uid='netbox_zabbix_rule
 @receiver(post_save, sender=ZabbixHost)
 def handle_host_saved(sender, instance, created, **kwargs):
     # Apply rules to new hosts right away. The jobs creating hosts from host rules apply rules to them themselves, and
-    # discovered hosts are managed by Zabbix low-level discovery.
+    # only rules matching discovered hosts apply to discovered hosts (host and interface rules never do).
     if not created or is_pulling() or kwargs.get('raw') or instance.assigned_object_type_id is None:
         return
-    if instance.host_rule_id is not None or instance.discovered:
+    if instance.host_rule_id is not None:
         return
     model = instance.assigned_object_type.model_class()
-    if model is None or not _has_rules(model):
+    if model is None:
+        return
+    if instance.discovered:
+        if not ZabbixRule.objects.filter(
+            enabled=True, match_discovered=True, object_type_id__in=_relevant_type_ids(model)
+        ).exists():
+            return
+    elif not _has_rules(model):
         return
     queue_object(instance.assigned_object_type_id, instance.assigned_object_id)
 

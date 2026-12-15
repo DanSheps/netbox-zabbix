@@ -10,7 +10,7 @@ from netbox_zabbix.api._serializers.zabbix.server import ZabbixServerSerializer
 from netbox_zabbix.api._serializers.zabbix.template import ZabbixTemplateSerializer
 from netbox_zabbix.choices import ZabbixHostMacroTypeChoices
 from netbox_zabbix.models import ZabbixHostMacro, ZabbixRule
-from netbox_zabbix.models.zabbix.rules import ZABBIX_RULE_OBJECT_TYPES
+from netbox_zabbix.models.zabbix.rules import DISCOVERED_CONFLICT_MESSAGE, ZABBIX_RULE_OBJECT_TYPES
 
 __all__ = (
     'ZabbixHostMacroSerializer',
@@ -39,6 +39,7 @@ class ZabbixRuleSerializer(PrimaryModelSerializer):
             'server',
             'object_type',
             'conditions',
+            'match_discovered',
             'macro',
             'macro_value',
             'macro_type',
@@ -81,6 +82,18 @@ class ZabbixRuleSerializer(PrimaryModelSerializer):
                 errors['groups'] = _('All host groups must belong to the selected Zabbix server.')
         if errors:
             raise serializers.ValidationError(errors)
+
+        match_discovered = data.get('match_discovered', getattr(self.instance, 'match_discovered', False))
+        if match_discovered:
+            values = {}
+            for name in ZabbixRule.get_discovered_excluded_m2m_fields():
+                value = data.get(name)
+                if value is None:
+                    value = list(getattr(self.instance, name).all()) if self.instance else []
+                values[name] = value
+            conflicts = ZabbixRule.get_discovered_conflicts(values)
+            if conflicts:
+                raise serializers.ValidationError({name: DISCOVERED_CONFLICT_MESSAGE for name in conflicts})
         return super().validate(data)
 
 

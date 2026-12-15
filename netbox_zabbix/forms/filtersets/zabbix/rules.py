@@ -66,7 +66,7 @@ class ZabbixRuleFilterForm(PrimaryModelFilterSetForm):
     model = ZabbixRule
     fieldsets = (
         FieldSet('q', 'filter_id', 'tag'),
-        FieldSet('enabled', 'object_type_id', 'server_id', name=_('Scope')),
+        FieldSet('enabled', 'object_type_id', 'server_id', 'match_discovered', name=_('Scope')),
         FieldSet('macro_type', 'template_id', 'group_id', name=_('Assignment')),
         FieldSet('host_id', name=_('Matches')),
         FieldSet('owner_group_id', 'owner_id', name=_('Ownership')),
@@ -87,6 +87,11 @@ class ZabbixRuleFilterForm(PrimaryModelFilterSetForm):
         required=False,
         selector=True,
         label=_('Server'),
+    )
+    match_discovered = forms.NullBooleanField(
+        required=False,
+        label=_('Matches discovered hosts'),
+        widget=forms.Select(choices=BOOLEAN_WITH_BLANK_CHOICES),
     )
     macro_type = forms.MultipleChoiceField(
         choices=ZabbixHostMacroTypeChoices,

@@ -33,12 +33,23 @@ class DiscoveredPullTests(SimpleTestCase):
 
 class DiscoveredPushTests(SimpleTestCase):
 
-    def test_pending_changes_excludes_discovered(self):
-        self.assertIn(('discovered', False), ZabbixHost.pending_changes_q().children)
+    def test_pending_changes_of_discovered_hosts_are_limited_to_macros(self):
+        plain, discovered = ZabbixHost.pending_changes_q().children
+        self.assertIn(('discovered', False), plain.children)
+        self.assertEqual(
+            discovered.children, [('discovered', True), ('zid__isnull', False), ('macros__last_updated__gt', mock.ANY)]
+        )
 
-    def test_push_host_skips_discovered(self):
+    def test_push_host_only_pushes_macros_of_discovered(self):
         api = mock.Mock()
-        PushZabbixHostsMixin().push_host(api, ZabbixHost(pk=1, zid=10084, discovered=True))
+        mixin = PushZabbixHostsMixin()
+        mixin.logger = mock.Mock()
+        host = ZabbixHost(pk=1, zid=10084, discovered=True)
+        with mock.patch.object(mixin, 'push_macros') as push_macros, \
+                mock.patch('netbox_zabbix.jobs.sync_push.ZabbixHost.objects') as objects:
+            mixin.push_host(api, host)
+        push_macros.assert_called_once_with(api, host)
+        objects.filter.assert_called_once_with(pk=1)
         self.assertEqual(api.mock_calls, [])
 
     def test_deletion_not_propagated(self):

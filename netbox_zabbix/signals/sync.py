@@ -1,6 +1,6 @@
 """
-Propagate deletions of hosts, host interfaces and host macros in NetBox to Zabbix. Deletions of discovered hosts (and
-their interfaces and macros) are not propagated.
+Propagate deletions of hosts, host interfaces and host macros in NetBox to Zabbix. Of discovered hosts, which are
+managed by Zabbix low-level discovery, only deletions of macros are propagated.
 """
 from django.db import transaction
 from django.db.models.signals import post_delete
@@ -24,13 +24,16 @@ def _enqueue_delete(server_id, api_name, zid, user=None):
     DeleteZabbixObject.enqueue(user=user, server_id=server_id, api_name=api_name, zid=zid)
 
 
-def _enqueue_host_child_delete(host_id, api_name, zid):
+def _enqueue_host_child_delete(host_id, api_name, zid, discovered=False):
+    """
+    Queue the deletion of an interface or macro from Zabbix. `discovered` permits deletions from discovered hosts.
+    """
     user = get_request_user()
 
     def enqueue():
         # Skip when the object was removed along with its host; deleting the host removes its interfaces and macros
         host = ZabbixHost.objects.filter(pk=host_id, server__enabled=True).first()
-        if host is not None and host.zid is not None and not host.discovered:
+        if host is not None and host.zid is not None and (discovered or not host.discovered):
             _enqueue_delete(host.server_id, api_name, zid, user)
 
     transaction.on_commit(enqueue)
@@ -63,4 +66,5 @@ def handle_interface_deleted(sender, instance, **kwargs):
 def handle_macro_deleted(sender, instance, **kwargs):
     if is_pulling() or instance.zid is None:
         return
-    _enqueue_host_child_delete(instance.host_id, 'usermacro', instance.zid)
+    # Zabbix permits removing the macros of discovered hosts
+    _enqueue_host_child_delete(instance.host_id, 'usermacro', instance.zid, discovered=True)

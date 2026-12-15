@@ -25,6 +25,7 @@ class ZabbixRulePanel(panels.ObjectAttributesPanel):
     weight = attrs.NumericAttr('weight')
     object_type = attrs.TextAttr('object_type', label=_('Object type'))
     server = attrs.RelatedObjectAttr('server', linkify=True)
+    match_discovered = attrs.BooleanAttr('match_discovered', label=_('Match discovered hosts'))
     description = attrs.TextAttr('description')
 
 

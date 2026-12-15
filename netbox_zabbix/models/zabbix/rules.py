@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 
 from extras.conditions import ConditionSet
 from netbox.models import JobsMixin, PrimaryModel
@@ -15,6 +16,7 @@ from netbox_zabbix.models.zabbix.host import MACRO_RE
 from netbox_zabbix.models.zabbix.server import ZabbixServer
 
 __all__ = (
+    'DISCOVERED_CONFLICT_MESSAGE',
     'RULE_OBJECT_MODELS',
     'ZABBIX_RULE_OBJECT_TYPES',
     'ZabbixRule',
@@ -42,6 +44,10 @@ ZABBIX_RULE_OBJECT_TYPES = Q()
 for _label in RULE_OBJECT_MODELS:
     _app_label, _model = _label.split('.')
     ZABBIX_RULE_OBJECT_TYPES |= Q(app_label=_app_label, model=_model)
+
+DISCOVERED_CONFLICT_MESSAGE = gettext_lazy(
+    'Cannot be set on a rule which matches discovered hosts; Zabbix manages this for discovered hosts.'
+)
 
 
 def get_rule_host_paths(model):
@@ -98,6 +104,13 @@ class ZabbixRule(JobsMixin, PrimaryModel):
         blank=True,
         null=True,
     )
+    match_discovered = models.BooleanField(
+        verbose_name=_('Match Discovered Hosts'),
+        default=False,
+        help_text=_(
+            'Also apply the rule to discovered hosts. Templates and host groups cannot be applied to discovered hosts.'
+        ),
+    )
     weight = models.PositiveSmallIntegerField(
         verbose_name=_('Weight'),
         default=100,
@@ -139,9 +152,12 @@ class ZabbixRule(JobsMixin, PrimaryModel):
     )
 
     clone_fields = (
-        'enabled', 'server', 'object_type', 'conditions', 'weight', 'macro', 'macro_value', 'macro_type',
-        'templates', 'groups',
+        'enabled', 'server', 'object_type', 'conditions', 'match_discovered', 'weight', 'macro', 'macro_value',
+        'macro_type', 'templates', 'groups',
     )
+
+    # Fields which cannot be set on rules matching discovered hosts, as Zabbix manages them from the host prototype
+    DISCOVERED_EXCLUDED_FIELDS = ('templates', 'groups')
 
     class Meta:
         ordering = ('weight', 'name', 'id')
@@ -168,9 +184,34 @@ class ZabbixRule(JobsMixin, PrimaryModel):
     def model(self):
         return self.object_type.model_class() if self.object_type_id else None
 
+    @classmethod
+    def get_discovered_conflicts(cls, values):
+        """
+        Return the fields of DISCOVERED_EXCLUDED_FIELDS which are set in `values` (a mapping of field names to values;
+        fields missing from it are not checked), and so prevent a rule from matching discovered hosts.
+        """
+        return [name for name in cls.DISCOVERED_EXCLUDED_FIELDS if values.get(name)]
+
+    @classmethod
+    def get_discovered_excluded_m2m_fields(cls):
+        """
+        Return the many-to-many fields of DISCOVERED_EXCLUDED_FIELDS. They are saved after the rule itself, so forms
+        and serializers validate them rather than clean().
+        """
+        return tuple(name for name in cls.DISCOVERED_EXCLUDED_FIELDS if cls._meta.get_field(name).many_to_many)
+
     def clean(self):
         super().clean()
         errors = {}
+
+        if self.match_discovered:
+            values = {
+                name: getattr(self, name)
+                for name in self.DISCOVERED_EXCLUDED_FIELDS
+                if name not in self.get_discovered_excluded_m2m_fields()
+            }
+            for name in self.get_discovered_conflicts(values):
+                errors[name] = DISCOVERED_CONFLICT_MESSAGE
 
         if self.object_type_id and not get_rule_host_paths(self.object_type.model_class()):
             errors['object_type'] = _('Rules cannot be applied to this object type.')
