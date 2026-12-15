@@ -268,6 +268,10 @@ class ApplyZabbixHostRulesMixin:
         host.delete()
 
     def create_host(self, server, obj, host_rule):
+        """
+        Create a host from a host rule and apply interface rules to it. Host groups and templates are applied by rules;
+        a host without host groups is not pushed until then.
+        """
         host = ZabbixHost(
             server=server,
             assigned_object=obj,
@@ -276,8 +280,11 @@ class ApplyZabbixHostRulesMixin:
             proxy_group=None if host_rule.proxy else host_rule.proxy_group,
         )
         host.save()
-        # Host groups and templates are applied by rules; a host without host groups is not pushed until then
         self.log.info(f'Created host {host} from host rule {host_rule}')
+        try:
+            self.apply_interface_rules(hosts=ZabbixHost.objects.filter(pk=host.pk))
+        except Exception as e:
+            self.log.error(f'Failed to apply interface rules to {host}: {e}')
         return host
 
     def reconcile_host(self, host, matched):

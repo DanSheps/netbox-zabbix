@@ -5,7 +5,7 @@ from django.db.models import Q
 from django.utils.translation import gettext as _
 
 from extras.conditions import ConditionSet
-from netbox.models import PrimaryModel
+from netbox.models import PrimaryModel, JobsMixin
 
 from netbox_zabbix.choices.zabbix import (
     ZabbixHostInterfaceConnectionChoices,
@@ -49,7 +49,12 @@ def snmp_errors(values, prefix=''):
     version = values.get('version')
     level = values.get('security_level')
     v3_fields = (
-        'context_name', 'security_name', 'security_level', 'auth_protocol', 'auth_passphrase', 'priv_protocol',
+        'context_name',
+        'security_name',
+        'security_level',
+        'auth_protocol',
+        'auth_passphrase',
+        'priv_protocol',
         'priv_passphrase',
     )
 
@@ -87,6 +92,7 @@ class ZabbixMatchRule(models.Model):
     """
     The object type and conditions selecting the NetBox objects a host or interface rule applies to.
     """
+
     object_type = models.ForeignKey(
         to=ContentType,
         on_delete=models.CASCADE,
@@ -137,11 +143,12 @@ class ZabbixMatchRule(models.Model):
             raise ValidationError(errors)
 
 
-class ZabbixHostRule(ZabbixMatchRule, PrimaryModel):
+class ZabbixHostRule(JobsMixin, ZabbixMatchRule, PrimaryModel):
     """
     Create a Zabbix host on a server for each NetBox object matching the rule's conditions, and delete the hosts it
     created once the objects no longer match. Templates and host groups are applied to the hosts by rules.
     """
+
     name = models.CharField(
         max_length=255,
         verbose_name=_('Name'),
@@ -161,8 +168,9 @@ class ZabbixHostRule(ZabbixMatchRule, PrimaryModel):
     weight = models.PositiveSmallIntegerField(
         verbose_name=_('Weight'),
         default=100,
-        help_text=_('When several host rules for a server match an object, the rule with the lowest weight creates '
-                    'the host'),
+        help_text=_(
+            'When several host rules for a server match an object, the rule with the lowest weight creates ' 'the host'
+        ),
     )
 
     # Applied to hosts created by this rule
@@ -223,11 +231,12 @@ class ZabbixHostRule(ZabbixMatchRule, PrimaryModel):
             raise ValidationError(errors)
 
 
-class ZabbixInterfaceRule(ZabbixMatchRule, PrimaryModel):
+class ZabbixInterfaceRule(JobsMixin, ZabbixMatchRule, PrimaryModel):
     """
     Create a host interface on the Zabbix hosts of NetBox objects matching the rule's conditions, and delete the
     interfaces it created once the objects no longer match.
     """
+
     name = models.CharField(
         max_length=255,
         verbose_name=_('Name'),
@@ -325,8 +334,17 @@ class ZabbixInterfaceRule(ZabbixMatchRule, PrimaryModel):
     )
 
     SNMP_FIELDS = (
-        'version', 'bulk', 'max_repetitions', 'community', 'context_name', 'security_name', 'security_level',
-        'auth_protocol', 'auth_passphrase', 'priv_protocol', 'priv_passphrase',
+        'version',
+        'bulk',
+        'max_repetitions',
+        'community',
+        'context_name',
+        'security_name',
+        'security_level',
+        'auth_protocol',
+        'auth_passphrase',
+        'priv_protocol',
+        'priv_passphrase',
     )
 
     class Meta:

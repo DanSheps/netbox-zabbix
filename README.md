@@ -57,18 +57,21 @@ A host rule belongs to the Zabbix server hosts are created on, and optionally de
 every enabled host rule:
 
 * **Create** - a matching object without a host on the rule's server gets a new host, with the proxy/proxy group of
-  the matching rule with the lowest weight (then name). The host records the rule that created it. Host groups and
+  the matching rule with the lowest weight (then name). The host records the rule that created it, and interface
+  rules are applied to it right away. Host groups and
   templates are applied by [rules](#rules); a host is not pushed to Zabbix until it has at least one host group.
 * **Reconcile** - a host created by a host rule which no longer matches is handed over to another matching host rule
   of the same server. Hosts created manually or pulled from Zabbix are never taken over.
 * **Retire** - a host created by a host rule is deleted (from NetBox and Zabbix) once its object no longer matches
   any enabled host rule of that server.
 
-Disabling a host rule stops all three actions for it; hosts it created are kept.
+Disabling or deleting a host rule retires every host it created: each is handed over to another matching host rule of
+the same server, or deleted.
 
 Host and interface rules are applied in a background job whenever an object of a supported type is created, edited
-(including tags) or deleted, whenever a host or interface rule is saved, and during every scheduled sync. Rules are
-then applied to any hosts created, in the same job.
+(including tags) or deleted, and during every scheduled sync. Saving a host or interface rule applies just that rule:
+hosts or interfaces are created for objects which now match, and those it created for objects which no longer match
+are retired. Rules (and interface rules) are then applied to any hosts created, in the same job.
 
 Example: monitor all active Cisco devices (object type *DCIM > Device*):
 
@@ -87,7 +90,7 @@ that server. For every Zabbix host on an enabled server whose object matches an 
 is created using the object's primary IP address (and its DNS name for DNS connections; objects without them are
 skipped). An existing interface of the same type on the same IP address satisfies the rule. Interfaces created by a
 rule are kept in line with it, and are deleted once the object no longer matches (another interface of the same type
-is then made the default).
+is then made the default). Disabling or deleting an interface rule deletes the interfaces it created.
 
 ## Rules
 

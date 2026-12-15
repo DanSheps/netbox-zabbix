@@ -192,6 +192,20 @@ class ObjectHostRuleTests(SimpleTestCase):
 
 class SingleHostRuleTests(SimpleTestCase):
 
+    def test_create_host_applies_interface_rules(self):
+        mixin = make_mixin()
+        mixin.apply_interface_rules = mock.Mock(side_effect=[set(), Exception('boom')])
+        host_rule = SimpleNamespace(proxy=None, proxy_group=None)
+        with mock.patch('netbox_zabbix.jobs.host_rules.ZabbixHost') as host_model:
+            host_model.return_value.pk = 4
+            host = mixin.create_host(object(), object(), host_rule)
+            host.save.assert_called_once()
+            host_model.objects.filter.assert_called_once_with(pk=4)
+            mixin.apply_interface_rules.assert_called_once_with(hosts=host_model.objects.filter.return_value)
+            # A failure to apply interface rules does not prevent the host from being created
+            self.assertIs(mixin.create_host(object(), object(), host_rule), host)
+        mixin.logger.error.assert_called_once()
+
     def host(self, object_id, server_id=1):
         return SimpleNamespace(
             pk=object_id * 10, server_id=server_id, assigned_object_type_id=5, assigned_object_id=object_id,

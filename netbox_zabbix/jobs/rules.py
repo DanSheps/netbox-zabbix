@@ -529,8 +529,7 @@ class ApplyZabbixRules(
                 instance = ZabbixHostRule.objects.select_related('object_type', 'server').get(pk=instance.pk)
                 created, affected = self.apply_host_rule(instance)
                 if created:
-                    # New hosts receive their interfaces from interface rules and their host groups/templates from rules
-                    affected |= self.apply_interface_rules(hosts=ZabbixHost.objects.filter(pk__in=affected))
+                    # New hosts receive their host groups/templates from rules (and interfaces on creation)
                     affected |= self.apply_rules_for_objects(created)
             elif isinstance(instance, ZabbixInterfaceRule):
                 affected = self.apply_single_interface_rule(instance)
