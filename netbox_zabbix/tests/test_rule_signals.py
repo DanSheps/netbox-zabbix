@@ -10,7 +10,7 @@ from django.test import SimpleTestCase
 from dcim.models import Device, Interface
 from netbox.context import current_request
 from netbox_zabbix.jobs.common import get_request_user
-from netbox_zabbix.models import ZabbixHost, ZabbixHostRule, ZabbixInterfaceRule, ZabbixRule
+from netbox_zabbix.models import ZabbixHost, ZabbixHostRule, ZabbixInterfaceRule, ZabbixRule, ZabbixServer
 from netbox_zabbix.signals import rules as signals
 
 USER = SimpleNamespace(is_authenticated=True)
@@ -107,12 +107,38 @@ class RuleSignalTests(SimpleTestCase):
         enqueue.assert_called_once_with(user=USER)
         on_commit.assert_not_called()
 
-    @mock.patch('netbox_zabbix.jobs.system.ManualApplyZabbixHostRules.enqueue')
+    @mock.patch('netbox_zabbix.jobs.rules.ApplyZabbixRules.enqueue')
     def test_host_rule_saved(self, enqueue, get_user, on_commit):
-        for model in (ZabbixHostRule, ZabbixInterfaceRule):
-            signals.handle_host_rule_saved(model, model(pk=1))
-            signals.handle_host_rule_saved(model, model(pk=1), raw=True)
-        self.assertEqual(enqueue.call_args_list, [mock.call(user=USER), mock.call(user=USER)])
+        rules = [ZabbixHostRule(pk=1), ZabbixInterfaceRule(pk=1)]
+        for rule in rules:
+            signals.handle_host_rule_saved(type(rule), rule)
+            signals.handle_host_rule_saved(type(rule), rule, raw=True)
+        self.assertEqual(enqueue.call_args_list, [mock.call(instance=rule, user=USER) for rule in rules])
+
+    @mock.patch('netbox_zabbix.jobs.rules.ZabbixRuleEngine.retire_host')
+    @mock.patch('netbox_zabbix.signals.rules.ZabbixHost.objects')
+    def test_host_rule_deleted(self, host_objects, retire_host, get_user, on_commit):
+        host = SimpleNamespace(pk=1)
+        host_objects.filter.return_value = [host]
+        rule = ZabbixHostRule(pk=3)
+        signals.handle_host_rule_deleted(ZabbixHostRule, rule)
+        host_objects.filter.assert_called_once_with(host_rule=rule, server__enabled=True, discovered=False)
+        retire_host.assert_called_once_with(host, exclude={3})
+
+    @mock.patch('netbox_zabbix.jobs.rules.ZabbixRuleEngine.retire_host')
+    def test_host_rule_deleted_with_server(self, retire_host, get_user, on_commit):
+        signals.handle_host_rule_deleted(ZabbixHostRule, ZabbixHostRule(pk=3), origin=ZabbixServer(pk=1))
+        retire_host.assert_not_called()
+
+    @mock.patch('netbox_zabbix.jobs.sync_push.ManualPushZabbixHosts.enqueue')
+    @mock.patch('netbox_zabbix.jobs.rules.ZabbixRuleEngine.retire_interface_rule')
+    def test_interface_rule_deleted(self, retire, enqueue, get_user, on_commit):
+        retire.return_value = set()
+        signals.handle_interface_rule_deleted(ZabbixInterfaceRule, ZabbixInterfaceRule(pk=1))
+        enqueue.assert_not_called()
+        retire.return_value = {1}
+        signals.handle_interface_rule_deleted(ZabbixInterfaceRule, ZabbixInterfaceRule(pk=1))
+        enqueue.assert_called_once_with(user=USER)
 
     @mock.patch('netbox_zabbix.signals.rules.queue_object')
     def test_host_created_by_host_rule_not_queued(self, queue_object, get_user, on_commit):

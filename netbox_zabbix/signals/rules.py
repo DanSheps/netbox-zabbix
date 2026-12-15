@@ -20,8 +20,10 @@ from netbox_zabbix.models.zabbix.automation import HOST_RULE_OBJECT_MODELS
 from netbox_zabbix.models.zabbix.rules import get_rule_models
 
 __all__ = (
+    'handle_host_rule_deleted',
     'handle_host_rule_saved',
     'handle_host_saved',
+    'handle_interface_rule_deleted',
     'handle_object_changed',
     'handle_object_tags_changed',
     'handle_rule_deleted',
@@ -170,18 +172,44 @@ def handle_rule_saved(sender, instance, **kwargs):
 @receiver(post_save, sender=ZabbixHostRule, dispatch_uid='netbox_zabbix_host_rule_saved')
 @receiver(post_save, sender=ZabbixInterfaceRule, dispatch_uid='netbox_zabbix_interface_rule_saved')
 def handle_host_rule_saved(sender, instance, **kwargs):
-    # Host and interface rules are applied together, as interface rules apply to the hosts host rules create
     if kwargs.get('raw'):
         return
-    from netbox_zabbix.jobs.system import ManualApplyZabbixHostRules
+    from netbox_zabbix.jobs.rules import ApplyZabbixRules
 
-    ManualApplyZabbixHostRules.enqueue(user=get_request_user())
+    ApplyZabbixRules.enqueue(instance=instance, user=get_request_user())
+
+
+def _deleted_with_server(origin):
+    # When a rule is removed along with its Zabbix server, there is nothing to clean up in Zabbix
+    return isinstance(origin, ZabbixServer) or getattr(origin, 'model', None) is ZabbixServer
+
+
+@receiver(pre_delete, sender=ZabbixHostRule, dispatch_uid='netbox_zabbix_host_rule_deleted')
+def handle_host_rule_deleted(sender, instance, origin=None, **kwargs):
+    # Hosts the rule created are handed over to another matching host rule, or deleted (from Zabbix on commit)
+    if _deleted_with_server(origin):
+        return
+    from netbox_zabbix.jobs.rules import ZabbixRuleEngine
+
+    engine = ZabbixRuleEngine()
+    for host in ZabbixHost.objects.filter(host_rule=instance, server__enabled=True, discovered=False):
+        engine.retire_host(host, exclude={instance.pk})
+
+
+@receiver(pre_delete, sender=ZabbixInterfaceRule, dispatch_uid='netbox_zabbix_interface_rule_deleted')
+def handle_interface_rule_deleted(sender, instance, origin=None, **kwargs):
+    if _deleted_with_server(origin):
+        return
+    from netbox_zabbix.jobs.rules import ZabbixRuleEngine
+    from netbox_zabbix.jobs.sync_push import ManualPushZabbixHosts
+
+    if ZabbixRuleEngine().retire_interface_rule(instance):
+        ManualPushZabbixHosts.enqueue(user=get_request_user())
 
 
 @receiver(pre_delete, sender=ZabbixRule)
 def handle_rule_deleted(sender, instance, origin=None, **kwargs):
-    # When the rule is removed along with its Zabbix server, there is nothing to clean up in Zabbix
-    if isinstance(origin, ZabbixServer) or getattr(origin, 'model', None) is ZabbixServer:
+    if _deleted_with_server(origin):
         return
     from netbox_zabbix.jobs.rules import ApplyZabbixRulesMixin
     from netbox_zabbix.jobs.sync_push import ManualPushZabbixHosts

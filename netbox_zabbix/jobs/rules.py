@@ -24,7 +24,14 @@ from netbox_zabbix.jobs.common import deferred_deletions, job_event_tracking
 from netbox_zabbix.jobs.host_rules import ApplyZabbixHostRulesMixin
 from netbox_zabbix.jobs.mixins import JobInstanceMixin
 from netbox_zabbix.jobs.sync_push import PushZabbixHostsMixin
-from netbox_zabbix.models import ZabbixHost, ZabbixHostMacro, ZabbixRule, ZabbixRuleMatch
+from netbox_zabbix.models import (
+    ZabbixHost,
+    ZabbixHostMacro,
+    ZabbixHostRule,
+    ZabbixInterfaceRule,
+    ZabbixRule,
+    ZabbixRuleMatch,
+)
 from netbox_zabbix.models.zabbix.host import MACRO_RE
 from netbox_zabbix.models.zabbix.rules import get_model_at_path, get_rule_host_paths, is_template
 
@@ -32,6 +39,7 @@ __all__ = (
     'ApplyZabbixRules',
     'ApplyZabbixRulesMixin',
     'ManualApplyZabbixRules',
+    'ZabbixRuleEngine',
     'get_child_lookups',
     'rule_description',
 )
@@ -492,13 +500,20 @@ class ApplyZabbixRulesMixin:
         return True
 
 
+class ZabbixRuleEngine(ApplyZabbixHostRulesMixin, ApplyZabbixRulesMixin):
+    """
+    Applies rules, host rules and interface rules outside of a job (e.g. from signal handlers).
+    """
+
+
 class ApplyZabbixRules(
     ApplyZabbixHostRulesMixin, ApplyZabbixRulesMixin, PushZabbixHostsMixin, JobInstanceMixin, JobRunner
 ):
     """
-    Apply rules, then push the affected hosts to Zabbix. Applies a single rule when run for a rule, the rules for
-    specific objects when given `objects` ([content type ID, object ID] pairs), and all rules otherwise. When given
-    objects, host and interface rules are applied to them first, so that rules also apply to any hosts created.
+    Apply rules, then push the affected hosts to Zabbix. Applies a single rule, host rule or interface rule when run
+    for one, the rules for specific objects when given `objects` ([content type ID, object ID] pairs), and all rules
+    otherwise. When given objects, host and interface rules are applied to them first, so that rules also apply to any
+    hosts created.
     """
 
     class Meta:
@@ -510,6 +525,15 @@ class ApplyZabbixRules(
             instance = self.get_instance()
             if isinstance(instance, ZabbixRule):
                 affected = self.apply_rules(ZabbixRule.objects.filter(pk=instance.pk))
+            elif isinstance(instance, ZabbixHostRule):
+                instance = ZabbixHostRule.objects.select_related('object_type', 'server').get(pk=instance.pk)
+                created, affected = self.apply_host_rule(instance)
+                if created:
+                    # New hosts receive their interfaces from interface rules and their host groups/templates from rules
+                    affected |= self.apply_interface_rules(hosts=ZabbixHost.objects.filter(pk__in=affected))
+                    affected |= self.apply_rules_for_objects(created)
+            elif isinstance(instance, ZabbixInterfaceRule):
+                affected = self.apply_single_interface_rule(instance)
             elif objects:
                 _, affected = self.apply_host_rules_for_objects(objects)
                 affected |= self.apply_rules_for_objects(objects)

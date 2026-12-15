@@ -190,6 +190,127 @@ class ObjectHostRuleTests(SimpleTestCase):
         mixin.apply_host_rules_for_object.assert_not_called()
 
 
+class SingleHostRuleTests(SimpleTestCase):
+
+    def host(self, object_id, server_id=1):
+        return SimpleNamespace(
+            pk=object_id * 10, server_id=server_id, assigned_object_type_id=5, assigned_object_id=object_id,
+        )
+
+    def run_rule(self, rule, objs, own_hosts, existing_ids):
+        mixin = make_mixin()
+        mixin.evaluate = matches_conditions
+        mixin.create_host = mock.Mock(side_effect=lambda server, obj, rule: SimpleNamespace(pk=obj.pk * 100))
+        mixin.retire_host = mock.Mock()
+        rule.get_candidates = mock.Mock(return_value=mock.Mock(iterator=mock.Mock(return_value=objs)))
+        with mock.patch('netbox_zabbix.jobs.host_rules.ZabbixHost.objects') as host_objects:
+            host_objects.filter.side_effect = [
+                own_hosts, mock.Mock(values_list=mock.Mock(return_value=existing_ids)),
+            ]
+            result = mixin.apply_host_rule(rule)
+        return mixin, result
+
+    def rule(self, enabled=True):
+        return SimpleNamespace(
+            pk=7, enabled=enabled, server=SimpleNamespace(enabled=True), server_id=1, object_type_id=5,
+            conditions={'tags': ['a']},
+        )
+
+    def test_creates_hosts_and_retires_non_matching(self):
+        rule = self.rule()
+        new, existing, stale = (SimpleNamespace(pk=pk, tag=tag) for pk, tag in ((1, 'a'), (2, 'a'), (3, 'b')))
+        kept_host, stale_host = self.host(2), self.host(3)
+        mixin, (created, affected) = self.run_rule(rule, [new, existing, stale], [kept_host, stale_host], [2, 3])
+        mixin.create_host.assert_called_once_with(rule.server, new, rule)
+        self.assertEqual(created, [[5, 1]])
+        self.assertEqual(affected, {100})
+        mixin.retire_host.assert_called_once_with(stale_host, exclude={7})
+
+    def test_disabled_rule_retires_all_its_hosts(self):
+        rule = self.rule(enabled=False)
+        hosts = [self.host(1), self.host(2)]
+        mixin = make_mixin()
+        mixin.retire_host = mock.Mock()
+        with mock.patch('netbox_zabbix.jobs.host_rules.ZabbixHost.objects') as host_objects:
+            host_objects.filter.return_value = hosts
+            self.assertEqual(mixin.apply_host_rule(rule), ([], set()))
+        self.assertEqual(mixin.retire_host.call_args_list, [mock.call(h, exclude={7}) for h in hosts])
+
+    def run_retire(self, others, obj):
+        mixin = make_mixin()
+        mixin.evaluate = matches_conditions
+        mixin.reconcile_host = mock.Mock()
+        mixin.delete_host = mock.Mock()
+        for other in others:
+            other.get_candidates = mock.Mock()
+            other.get_candidates.return_value.filter.return_value.first.return_value = obj
+        host = self.host(1)
+        with mock.patch('netbox_zabbix.jobs.host_rules.ZabbixHostRule.objects') as rule_objects:
+            rule_objects.filter.return_value.exclude.return_value.select_related.return_value = others
+            mixin.retire_host(host, exclude={7})
+        return mixin, host
+
+    def test_retire_hands_host_over_to_matching_rule(self):
+        low = SimpleNamespace(pk=1, rank=(10, 'a', 1), conditions={'tags': ['b']})
+        high = SimpleNamespace(pk=2, rank=(20, 'b', 2), conditions={'tags': ['a']})
+        mixin, host = self.run_retire([high, low], SimpleNamespace(pk=1, tag='a'))
+        mixin.reconcile_host.assert_called_once_with(host, [high])
+        mixin.delete_host.assert_not_called()
+
+    def test_retire_deletes_host_without_matching_rule(self):
+        other = SimpleNamespace(pk=1, rank=(10, 'a', 1), conditions={'tags': ['b']})
+        mixin, host = self.run_retire([other], SimpleNamespace(pk=1, tag='a'))
+        mixin.reconcile_host.assert_not_called()
+        mixin.delete_host.assert_called_once_with(host)
+
+
+class SingleInterfaceRuleTests(SimpleTestCase):
+
+    def interface(self, rule_id):
+        return SimpleNamespace(
+            interface_rule_id=rule_id, type='agent', main=False,
+            snapshot=mock.Mock(), delete=mock.Mock(), save=mock.Mock(),
+        )
+
+    def host(self, *interfaces, server_id=1, object_type_id=5):
+        return SimpleNamespace(
+            pk=server_id, server_id=server_id, assigned_object_type_id=object_type_id, assigned_object_id=1,
+            interfaces=SimpleNamespace(all=lambda: list(interfaces)),
+        )
+
+    def run_rule(self, rule, hosts, evaluate=lambda rule, obj: True):
+        mixin = make_mixin()
+        mixin.evaluate = mock.Mock(side_effect=evaluate)
+        mixin.get_assigned_object = mock.Mock(return_value=object())
+        mixin.apply_interface_rule = mock.Mock(return_value=True)
+        with mock.patch('netbox_zabbix.jobs.host_rules.ZabbixHost.objects') as host_objects:
+            (
+                host_objects.filter.return_value.filter.return_value.distinct.return_value
+                .prefetch_related.return_value
+            ) = hosts
+            affected = mixin.apply_single_interface_rule(rule)
+        return mixin, affected
+
+    def test_applies_to_matching_hosts_and_retires_elsewhere(self):
+        rule = SimpleNamespace(pk=3, enabled=True, object_type_id=5, server_id=1)
+        matching = self.host()
+        other_server = self.host(stale := self.interface(3), server_id=2)
+        mixin, affected = self.run_rule(rule, [matching, other_server])
+        mixin.apply_interface_rule.assert_called_once()
+        self.assertIs(mixin.apply_interface_rule.call_args.args[0], matching)
+        stale.delete.assert_called_once()
+        self.assertEqual(affected, {1, 2})
+
+    def test_disabled_rule_retires_its_interfaces(self):
+        rule = SimpleNamespace(pk=3, enabled=False, object_type_id=5, server_id=None)
+        own, manual = self.interface(3), self.interface(None)
+        mixin, affected = self.run_rule(rule, [self.host(own, manual)])
+        mixin.apply_interface_rule.assert_not_called()
+        own.delete.assert_called_once()
+        manual.delete.assert_not_called()
+        self.assertEqual(affected, {1})
+
+
 class SNMPErrorsTests(SimpleTestCase):
 
     def test_version_required(self):
