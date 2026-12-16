@@ -27,7 +27,11 @@ from netbox_zabbix.models import (
     ZabbixInterfaceRule,
     ZabbixServer,
 )
-from netbox_zabbix.models.zabbix.automation import HOST_RULE_OBJECT_MODELS
+from netbox_zabbix.models.zabbix.automation import (
+    HOST_RULE_OBJECT_MODELS,
+    ZabbixHostRuleMatch,
+    ZabbixInterfaceRuleMatch,
+)
 
 __all__ = (
     'ApplyZabbixHostRulesMixin',
@@ -70,6 +74,15 @@ def desired_interface_values(rule, obj):
 
 def _port(interface_type, port):
     return port or DEFAULT_PORTS.get(interface_type)
+
+
+def _owner_rule_id(interface):
+    """
+    Return the ID of the interface rule which created an interface, or None for an interface which is not managed by
+    an interface rule.
+    """
+    match = getattr(interface, 'rule_match', None)
+    return match.rule_id if match is not None else None
 
 
 def interface_differs(interface, values):
@@ -230,7 +243,7 @@ class ApplyZabbixHostRulesMixin:
             matched.sort(key=lambda rule: rule.rank)
             host = hosts.get(server_id)
             if host is None:
-                host = self.create_host(matched[0].server, obj, matched[0])
+                host = self.create_host(matched[0].server, obj, matched)
                 if host:
                     created = True
                     affected.add(host.pk)
@@ -238,8 +251,8 @@ class ApplyZabbixHostRulesMixin:
                 affected.add(host.pk)
 
         for server_id, host in hosts.items():
-            if server_id not in matches and host.host_rule_id is not None and not host.discovered:
-                self.delete_host(host)
+            if server_id not in matches and not host.discovered and self.reconcile_host(host, []):
+                affected.add(host.pk)
         return created, affected
 
     #
@@ -263,38 +276,41 @@ class ApplyZabbixHostRulesMixin:
             matched.sort(key=lambda rule: rule.rank)
             host = hosts.get(key)
             if host is None:
-                if self.create_host(server, obj, matched[0]):
+                if self.create_host(server, obj, matched):
                     created.append(list(key))
             elif not host.discovered:
                 self.reconcile_host(host, matched)
 
         for key, host in hosts.items():
-            if key not in matches and host.host_rule_id is not None and not host.discovered:
-                self.delete_host(host)
+            if key not in matches and not host.discovered:
+                self.reconcile_host(host, [])
         return created
 
     def delete_host(self, host):
         # Discovered hosts are managed by Zabbix low-level discovery
         if host.discovered:
             return
-        self.log.info(f'Deleting {host}: it no longer matches host rule {host.host_rule_id}')
+        self.log.info(f'Deleting {host}: it no longer matches any host rule')
         host.snapshot()
         host.delete()
 
-    def create_host(self, server, obj, host_rule):
+    def create_host(self, server, obj, matched):
         """
-        Create a host from a host rule and apply interface rules to it. Host groups and templates are applied by rules;
-        a host without host groups is not pushed until then.
+        Create a host for an object matched by the given host rules (sorted by rank) and apply interface rules to it.
+        Host groups and templates are applied by rules; a host without host groups is not pushed until then.
         """
+        host_rule = matched[0]
         host = ZabbixHost(
             server=server,
             assigned_object=obj,
-            host_rule=host_rule,
             proxy=host_rule.proxy,
             proxy_group=None if host_rule.proxy else host_rule.proxy_group,
         )
+        host._from_host_rule = True
         host.save()
-        self.log.info(f'Created host {host} from host rule {host_rule}')
+        for rule in matched:
+            ZabbixHostRuleMatch.objects.create(rule=rule, host=host)
+        self.log.info(f'Created host {host} from host rules {", ".join(str(rule) for rule in matched)}')
         try:
             self.apply_interface_rules(hosts=ZabbixHost.objects.filter(pk=host.pk))
         except Exception as e:
@@ -303,16 +319,32 @@ class ApplyZabbixHostRulesMixin:
 
     def reconcile_host(self, host, matched):
         """
-        Hand a host created by a host rule which no longer applies over to one which does. Returns whether the host
-        was changed.
+        Make the host match the given host rules (sorted by rank): add matches for rules which now apply, and remove
+        those which no longer do. A host without matches was not created by a host rule and is left alone. A host
+        left without matches is deleted. Returns whether the host was changed.
         """
-        if host.discovered or host.host_rule_id is None or host.host_rule_id in {rule.pk for rule in matched}:
+        if host.discovered:
             return False
-        host.snapshot()
-        host.host_rule = matched[0]
-        host.save()
-        self.log.info(f'Reassigned host {host} to host rule {matched[0]}')
-        return True
+        existing = {match.rule_id: match for match in ZabbixHostRuleMatch.objects.filter(host=host)}
+        if not existing:
+            return False
+
+        matched_ids = {rule.pk for rule in matched}
+        changed = False
+        for rule in matched:
+            if rule.pk not in existing:
+                ZabbixHostRuleMatch.objects.create(rule=rule, host=host)
+                changed = True
+        for rule_id, match in existing.items():
+            if rule_id not in matched_ids:
+                match.delete()
+                changed = True
+        if not matched_ids:
+            self.delete_host(host)
+            return False
+        if changed:
+            self.log.info(f'Updated host rule matches of {host}')
+        return changed
 
     #
     # Single host rule
@@ -320,40 +352,56 @@ class ApplyZabbixHostRulesMixin:
 
     def apply_host_rule(self, host_rule):
         """
-        Apply one host rule: create a host for each matching object which has none on the rule's server, and retire
-        the hosts the rule created whose objects no longer match (or all of them, if the rule is disabled). Returns
-        the [content type ID, object ID] pairs of the objects hosts were created for and the IDs of the new hosts.
+        Apply one host rule: create a host for each matching object which has none on the rule's server, add the rule
+        to the hosts of matching objects it did not yet match, and retire the rule from the hosts whose objects no
+        longer match (or from all of them, if the rule is disabled). Returns the [content type ID, object ID] pairs of
+        the objects hosts were created for and the IDs of the new hosts.
         """
-        hosts = list(ZabbixHost.objects.filter(host_rule=host_rule, server__enabled=True, discovered=False))
+        owned = ZabbixHost.objects.filter(
+            host_rule_matches__rule=host_rule, server__enabled=True, discovered=False
+        ).distinct()
         created = []
         affected = set()
         kept = set()
         if host_rule.enabled and host_rule.server.enabled:
-            existing = set(
-                ZabbixHost.objects.filter(server=host_rule.server, assigned_object_type=host_rule.object_type_id)
-                .values_list('assigned_object_id', flat=True)
+            hosts = {
+                host.assigned_object_id: host
+                for host in ZabbixHost.objects.filter(
+                    server=host_rule.server, assigned_object_type=host_rule.object_type_id
+                )
+            }
+            # Hosts which are not created by host rules are left alone
+            managed = set(
+                ZabbixHostRuleMatch.objects.filter(
+                    host__in=hosts.values()
+                ).values_list('host_id', flat=True)
             )
             candidates = host_rule.get_candidates()
             for obj in candidates.iterator() if candidates is not None else ():
                 if not self.evaluate(host_rule, obj):
                     continue
                 kept.add((host_rule.server_id, host_rule.object_type_id, obj.pk))
-                if obj.pk in existing:
+                host = hosts.get(obj.pk)
+                if host is None:
+                    host = self.create_host(host_rule.server, obj, [host_rule])
+                    if host:
+                        created.append([host_rule.object_type_id, obj.pk])
+                        affected.add(host.pk)
+                elif host.discovered or host.pk not in managed:
                     continue
-                host = self.create_host(host_rule.server, obj, host_rule)
-                if host:
-                    created.append([host_rule.object_type_id, obj.pk])
+                elif not ZabbixHostRuleMatch.objects.filter(rule=host_rule, host=host).exists():
+                    ZabbixHostRuleMatch.objects.create(rule=host_rule, host=host)
                     affected.add(host.pk)
 
-        for host in hosts:
+        for host in owned:
             if (host.server_id, host.assigned_object_type_id, host.assigned_object_id) not in kept:
                 self.retire_host(host, exclude={host_rule.pk})
         return created, affected
 
     def retire_host(self, host, exclude=()):
         """
-        Hand a host whose host rule no longer applies over to another matching host rule of its server, or delete it
-        if there is none. Discovered hosts are left alone.
+        Remove the host's matches for host rules which no longer apply, leaving it to any other matching host rule of
+        its server, or delete it if none matches. Discovered hosts are left alone.
         """
         if host.discovered:
             return
@@ -369,10 +417,7 @@ class ApplyZabbixHostRulesMixin:
             if candidates is not None:
                 obj = candidates.filter(pk=host.assigned_object_id).first()
         matched = [rule for rule in others if obj is not None and self.evaluate(rule, obj)]
-        if matched:
-            self.reconcile_host(host, matched)
-        else:
-            self.delete_host(host)
+        self.reconcile_host(host, matched)
 
     #
     # Single interface rule
@@ -388,10 +433,10 @@ class ApplyZabbixHostRulesMixin:
         if rule.server_id:
             scope &= Q(server_id=rule.server_id)
         hosts = (
-            ZabbixHost.objects.filter(scope | Q(interfaces__interface_rule=rule))
+            ZabbixHost.objects.filter(scope | Q(interfaces__rule_match__rule=rule))
             .filter(server__enabled=True, discovered=False, assigned_object_type__isnull=False)
             .distinct()
-            .prefetch_related('interfaces__snmp')
+            .prefetch_related('interfaces__snmp', 'interfaces__rule_match')
         )
         affected = set()
         for host in hosts:
@@ -410,7 +455,7 @@ class ApplyZabbixHostRulesMixin:
                 except Exception as e:
                     self.log.error(f'Failed to apply interface rule {rule} to {host}: {e}')
                 continue
-            for interface in [i for i in interfaces if i.interface_rule_id == rule.pk]:
+            for interface in [i for i in interfaces if _owner_rule_id(i) == rule.pk]:
                 self.retire_interface(host, interface, interfaces)
                 affected.add(host.pk)
         return affected
@@ -421,11 +466,11 @@ class ApplyZabbixHostRulesMixin:
         """
         affected = set()
         hosts = ZabbixHost.objects.filter(
-            interfaces__interface_rule=rule, server__enabled=True, discovered=False
-        ).distinct().prefetch_related('interfaces')
+            interfaces__rule_match__rule=rule, server__enabled=True, discovered=False
+        ).distinct().prefetch_related('interfaces__rule_match')
         for host in hosts:
             interfaces = list(host.interfaces.all())
-            for interface in [i for i in interfaces if i.interface_rule_id == rule.pk]:
+            for interface in [i for i in interfaces if _owner_rule_id(i) == rule.pk]:
                 self.retire_interface(host, interface, interfaces)
                 affected.add(host.pk)
         return affected
@@ -447,7 +492,9 @@ class ApplyZabbixHostRulesMixin:
         if hosts is None:
             hosts = ZabbixHost.objects.filter(server__in=servers)
         # Discovered hosts are managed by Zabbix low-level discovery and are never pushed
-        hosts = hosts.filter(discovered=False, assigned_object_type__isnull=False).prefetch_related('interfaces__snmp')
+        hosts = hosts.filter(discovered=False, assigned_object_type__isnull=False).prefetch_related(
+            'interfaces__snmp', 'interfaces__rule_match'
+        )
         affected = set()
         for host in hosts:
             obj = None
@@ -471,7 +518,8 @@ class ApplyZabbixHostRulesMixin:
 
             matched_ids = {rule.pk for rule in matched}
             for interface in interfaces.copy():
-                if interface.interface_rule_id is not None and interface.interface_rule_id not in matched_ids:
+                owner = _owner_rule_id(interface)
+                if owner is not None and owner not in matched_ids:
                     self.retire_interface(host, interface, interfaces)
                     affected.add(host.pk)
         return affected
@@ -504,22 +552,22 @@ class ApplyZabbixHostRulesMixin:
             return False
 
         changed = False
-        interface = next((i for i in interfaces if i.interface_rule_id == rule.pk), None)
+        interface = next((i for i in interfaces if _owner_rule_id(i) == rule.pk), None)
         if interface is None:
             # An existing interface of the same type on the same address already satisfies the rule
             if any(
-                i.type == values['type'] and i.ip_id == values['ip'].pk and i.interface_rule_id is None
+                i.type == values['type'] and i.ip_id == values['ip'].pk and _owner_rule_id(i) is None
                 for i in interfaces
             ):
                 return False
             interface = ZabbixHostInterface(
                 host=host,
-                interface_rule=rule,
                 main=not any(i.type == values['type'] and i.main for i in interfaces),
                 **values,
             )
             interface.full_clean(validate_constraints=False)
             interface.save()
+            ZabbixInterfaceRuleMatch.objects.create(rule=rule, host=host, interface=interface)
             interfaces.append(interface)
             changed = True
             self.log.info(f'Created interface {interface} from interface rule {rule}')
@@ -568,7 +616,7 @@ class ApplyZabbixHostRulesMixin:
         if host.discovered:
             return
         self.log.info(f'Deleting interface {interface}: it no longer matches interface rule '
-                      f'{interface.interface_rule_id}')
+                      f'{_owner_rule_id(interface)}')
         interfaces.remove(interface)
         interface.snapshot()
         interface.delete()

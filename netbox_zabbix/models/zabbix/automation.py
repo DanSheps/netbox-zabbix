@@ -21,7 +21,9 @@ __all__ = (
     'HOST_RULE_OBJECT_MODELS',
     'HOST_RULE_OBJECT_TYPES',
     'ZabbixHostRule',
+    'ZabbixHostRuleMatch',
     'ZabbixInterfaceRule',
+    'ZabbixInterfaceRuleMatch',
     'snmp_errors',
 )
 
@@ -388,3 +390,66 @@ class ZabbixInterfaceRule(JobsMixin, ZabbixMatchRule, PrimaryModel):
             for field in self.SNMP_FIELDS:
                 default = self._meta.get_field(f'snmp_{field}').get_default()
                 setattr(self, f'snmp_{field}', default)
+
+
+class ZabbixHostRuleMatch(models.Model):
+    """
+    Records that a host rule matches a host's object. A host created by host rules is deleted once no host rule
+    matches its object anymore.
+    """
+    rule = models.ForeignKey(
+        to=ZabbixHostRule,
+        on_delete=models.CASCADE,
+        related_name='matches',
+    )
+    host = models.ForeignKey(
+        to='netbox_zabbix.ZabbixHost',
+        on_delete=models.CASCADE,
+        related_name='host_rule_matches',
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('rule', 'host')
+        verbose_name = 'Host Rule Match'
+        verbose_name_plural = 'Host Rule Matches'
+        constraints = [
+            models.UniqueConstraint(
+                fields=('rule', 'host'),
+                name='%(app_label)s_%(class)s_unique',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.rule} – {self.host}'
+
+
+class ZabbixInterfaceRuleMatch(models.Model):
+    """
+    Records that an interface rule created an interface on a host for a matching object. The interface is deleted once
+    the object no longer matches the rule.
+    """
+    rule = models.ForeignKey(
+        to=ZabbixInterfaceRule,
+        on_delete=models.CASCADE,
+        related_name='matches',
+    )
+    host = models.ForeignKey(
+        to='netbox_zabbix.ZabbixHost',
+        on_delete=models.CASCADE,
+        related_name='interface_rule_matches',
+    )
+    interface = models.OneToOneField(
+        to='netbox_zabbix.ZabbixHostInterface',
+        on_delete=models.CASCADE,
+        related_name='rule_match',
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('rule', 'host')
+        verbose_name = 'Interface Rule Match'
+        verbose_name_plural = 'Interface Rule Matches'
+
+    def __str__(self):
+        return f'{self.rule} – {self.host}'

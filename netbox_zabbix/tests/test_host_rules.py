@@ -419,7 +419,8 @@ class InterfaceRuleTests(SimpleTestCase):
 
     def interface(self, rule_id, main=False):
         return SimpleNamespace(
-            interface_rule_id=rule_id, type='agent', main=main,
+            rule_match=SimpleNamespace(rule_id=rule_id) if rule_id is not None else None,
+            type='agent', main=main,
             snapshot=mock.Mock(), delete=mock.Mock(), save=mock.Mock(),
         )
 

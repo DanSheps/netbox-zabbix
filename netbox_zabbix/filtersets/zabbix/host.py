@@ -159,8 +159,9 @@ class ZabbixHostFilterSet(PrimaryModelFilterSet):
         choices=ZabbixHostStatusChoices,
     )
     host_rule_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='host_rule',
+        field_name='host_rule_matches__rule',
         queryset=ZabbixHostRule.objects.all(),
+        distinct=True,
         label=_('Host Rule (ID)'),
     )
     rule_id = django_filters.ModelMultipleChoiceFilter(
@@ -251,8 +252,9 @@ class ZabbixHostInterfaceFilterSet(PrimaryModelFilterSet):
         label=_('IP Address (ID)'),
     )
     interface_rule_id = django_filters.ModelMultipleChoiceFilter(
-        field_name='interface_rule',
+        field_name='rule_match__rule',
         queryset=ZabbixInterfaceRule.objects.all(),
+        distinct=True,
         label=_('Interface Rule (ID)'),
     )
     type = django_filters.MultipleChoiceFilter(

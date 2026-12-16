@@ -80,10 +80,6 @@ class ZabbixHostTable(ZabbixMixin, PrimaryModelTable):
         verbose_name=_('Assigned object'),
         linkify=True,
     )
-    host_rule = tables.Column(
-        linkify=True,
-        verbose_name=_('Host Rule'),
-    )
     last_synced = columns.DateTimeColumn(
         verbose_name=_('Last synced'),
     )
@@ -107,7 +103,6 @@ class ZabbixHostTable(ZabbixMixin, PrimaryModelTable):
             'templates',
             'proxy',
             'proxy_group',
-            'host_rule',
             'last_synced',
             'discovered',
             'description',
@@ -151,15 +146,11 @@ class ZabbixHostInterfaceTable(ZabbixMixin, PrimaryModelTable):
     port = tables.Column(
         verbose_name=_('Port'),
     )
-    interface_rule = tables.Column(
-        linkify=True,
-        verbose_name=_('Interface Rule'),
-    )
 
     class Meta(NetBoxTable.Meta):
         model = ZabbixHostInterface
         fields = (
-            'pk', 'id', 'zid', 'host', 'type', 'main', 'connection', 'ip', 'dns', 'port', 'interface_rule',
+            'pk', 'id', 'zid', 'host', 'type', 'main', 'connection', 'ip', 'dns', 'port',
             'description', 'owner', 'tags', 'created', 'last_updated',
         )
         default_columns = (

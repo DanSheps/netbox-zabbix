@@ -292,7 +292,7 @@ class ZabbixHostInterfaceSNMPEditView(ObjectEditView):
 class ZabbixHostRuleListView(ObjectListView):
     actions = ObjectListView.actions + (SyncObject,)
     queryset = ZabbixHostRule.objects.select_related('server', 'object_type').annotate(
-        host_count=Count('hosts', distinct=True)
+        host_count=Count('matches', distinct=True)
     )
     filterset = filtersets.ZabbixHostRuleFilterSet
     filterset_form = forms.ZabbixHostRuleFilterForm
@@ -345,7 +345,7 @@ class ZabbixHostRuleBulkDeleteView(BulkDeleteView):
 class ZabbixInterfaceRuleListView(ObjectListView):
     actions = ObjectListView.actions + (SyncObject,)
     queryset = ZabbixInterfaceRule.objects.select_related('server', 'object_type').annotate(
-        interface_count=Count('interfaces', distinct=True)
+        interface_count=Count('matches', distinct=True)
     )
     filterset = filtersets.ZabbixInterfaceRuleFilterSet
     filterset_form = forms.ZabbixInterfaceRuleFilterForm

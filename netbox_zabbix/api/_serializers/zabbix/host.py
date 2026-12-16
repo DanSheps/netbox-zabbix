@@ -15,7 +15,6 @@ from netbox_zabbix.api._serializers.zabbix.server import (
 from netbox_zabbix.api._serializers.zabbix.template import ZabbixTemplateSerializer
 from netbox_zabbix.choices import *
 from netbox_zabbix.constants import ZABBIX_ASSIGNMENT_MODELS
-from netbox_zabbix.api._serializers.zabbix.automation import ZabbixHostRuleSerializer, ZabbixInterfaceRuleSerializer
 from netbox_zabbix.models.zabbix.host import *
 
 
@@ -88,7 +87,6 @@ class ZabbixHostSerializer(ServerRelationshipsValidationMixin, PrimaryModelSeria
         allow_null=True,
     )
     assigned_object = GFKSerializerField(read_only=True)
-    host_rule = ZabbixHostRuleSerializer(nested=True, read_only=True)
     has_pending_changes = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -107,7 +105,6 @@ class ZabbixHostSerializer(ServerRelationshipsValidationMixin, PrimaryModelSeria
             'assigned_object_type',
             'assigned_object_id',
             'assigned_object',
-            'host_rule',
             'last_synced',
             'discovered',
             'has_pending_changes',
@@ -141,7 +138,6 @@ class ZabbixHostInterfaceSerializer(PrimaryModelSerializer):
     type = ChoiceField(choices=ZabbixHostInterfaceTypeChoices)
     connection = ChoiceField(choices=ZabbixHostInterfaceConnectionChoices)
     ip = IPAddressSerializer(nested=True, required=False, allow_null=True)
-    interface_rule = ZabbixInterfaceRuleSerializer(nested=True, read_only=True)
 
     class Meta:
         model = ZabbixHostInterface
@@ -157,7 +153,6 @@ class ZabbixHostInterfaceSerializer(PrimaryModelSerializer):
             'ip',
             'dns',
             'port',
-            'interface_rule',
             'description',
             'owner',
             'comments',

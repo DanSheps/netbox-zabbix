@@ -34,7 +34,6 @@ class ZabbixHostPanel(ZabbixIDPanel, panels.ObjectAttributesPanel):
     proxy = attrs.RelatedObjectAttr('proxy', linkify=True)
     groups = attrs.RelatedObjectListAttr('groups', linkify=True)
     templates = attrs.RelatedObjectListAttr('templates', linkify=True)
-    host_rule = attrs.RelatedObjectAttr('host_rule', linkify=True)
     last_synced = attrs.DateTimeAttr('last_synced')
     discovered = attrs.BooleanAttr('discovered')
     has_pending_changes = attrs.BooleanAttr('has_pending_changes', label=_('Pending changes'))
@@ -49,7 +48,6 @@ class ZabbixHostInterfacePanel(ZabbixIDPanel, panels.ObjectAttributesPanel):
     ip = attrs.RelatedObjectAttr('ip', linkify=True, label=_('IP Address'))
     dns = attrs.TextAttr('dns', label=_('DNS'))
     port = attrs.TextAttr('port')
-    interface_rule = attrs.RelatedObjectAttr('interface_rule', linkify=True)
     description = attrs.TextAttr('description')
 
 

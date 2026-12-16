@@ -152,17 +152,6 @@ class ZabbixHost(JobsMixin, ZabbixID, PrimaryModel):
             'only changes to their macros made in NetBox are pushed.'
         ),
     )
-    host_rule = models.ForeignKey(
-        to='netbox_zabbix.ZabbixHostRule',
-        on_delete=models.SET_NULL,
-        related_name='hosts',
-        verbose_name=_('Host Rule'),
-        help_text=_('The host rule which created this host. It is deleted when it no longer matches.'),
-        blank=True,
-        null=True,
-        editable=False,
-    )
-
     class Meta:
         ordering = (
             'server',
@@ -370,17 +359,6 @@ class ZabbixHostInterface(JobsMixin, ZabbixID, PrimaryModel):
         blank=True,
         null=True,
     )
-    interface_rule = models.ForeignKey(
-        to='netbox_zabbix.ZabbixInterfaceRule',
-        on_delete=models.SET_NULL,
-        related_name='interfaces',
-        verbose_name=_('Interface Rule'),
-        help_text=_('The interface rule which created this interface. It is deleted when it no longer matches.'),
-        blank=True,
-        null=True,
-        editable=False,
-    )
-
     class Meta:
         ordering = ('host', 'type', 'connection', 'ip', 'id')
         verbose_name = 'Host Interface'

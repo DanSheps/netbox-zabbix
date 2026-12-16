@@ -122,7 +122,9 @@ class RuleSignalTests(SimpleTestCase):
         host_objects.filter.return_value = [host]
         rule = ZabbixHostRule(pk=3)
         signals.handle_host_rule_deleted(ZabbixHostRule, rule)
-        host_objects.filter.assert_called_once_with(host_rule=rule, server__enabled=True, discovered=False)
+        host_objects.filter.assert_called_once_with(
+            host_rule_matches__rule=rule, server__enabled=True, discovered=False,
+        )
         retire_host.assert_called_once_with(host, exclude={3})
 
     @mock.patch('netbox_zabbix.jobs.rules.ZabbixRuleEngine.retire_host')
@@ -142,7 +144,7 @@ class RuleSignalTests(SimpleTestCase):
 
     @mock.patch('netbox_zabbix.signals.rules.queue_object')
     def test_host_created_by_host_rule_not_queued(self, queue_object, get_user, on_commit):
-        host = SimpleNamespace(assigned_object_type_id=5, assigned_object_id=1, host_rule_id=1)
+        host = SimpleNamespace(assigned_object_type_id=5, assigned_object_id=1, _from_host_rule=True)
         signals.handle_host_saved(ZabbixHost, host, created=True)
         queue_object.assert_not_called()
 

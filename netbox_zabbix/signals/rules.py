@@ -153,7 +153,8 @@ def handle_host_saved(sender, instance, created, **kwargs):
     # only rules matching discovered hosts apply to discovered hosts (host and interface rules never do).
     if not created or is_pulling() or kwargs.get('raw') or instance.assigned_object_type_id is None:
         return
-    if instance.host_rule_id is not None:
+    # Hosts created by host rules have their rules applied by the job creating them
+    if getattr(instance, '_from_host_rule', False):
         return
     model = instance.assigned_object_type.model_class()
     if model is None:
@@ -200,7 +201,10 @@ def handle_host_rule_deleted(sender, instance, origin=None, **kwargs):
     from netbox_zabbix.jobs.rules import ZabbixRuleEngine
 
     engine = ZabbixRuleEngine()
-    for host in ZabbixHost.objects.filter(host_rule=instance, server__enabled=True, discovered=False):
+    hosts = ZabbixHost.objects.filter(
+        host_rule_matches__rule=instance, server__enabled=True, discovered=False
+    ).distinct()
+    for host in hosts:
         engine.retire_host(host, exclude={instance.pk})
 
 
