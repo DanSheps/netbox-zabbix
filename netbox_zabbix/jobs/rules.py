@@ -169,6 +169,7 @@ class ApplyZabbixRulesMixin:
             return bool(ConditionSet(conditions).eval(data))
         except InvalidCondition as e:
             self.log.warning(f'Rule conditions could not be evaluated: {e}')
+            self.log.debug(f'Conditions: {conditions}, data: {data}')
             return False
 
     #
