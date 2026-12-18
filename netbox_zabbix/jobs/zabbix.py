@@ -1,6 +1,7 @@
 """
 Jobs which pull objects from Zabbix into NetBox.
 """
+
 import logging
 
 from django.contrib.contenttypes.models import ContentType
@@ -137,9 +138,7 @@ class SyncZabbixSyncMixin:
             try:
                 entries = self.fetch(get_zabbix_api(server), model, params)
             except Exception as e:
-                self.log.error(
-                    f'Failed to fetch {model._meta.verbose_name_plural} from Zabbix server {server}: {e}'
-                )
+                self.log.error(f'Failed to fetch {model._meta.verbose_name_plural} from Zabbix server {server}: {e}')
                 continue
             self.sync_entries(model, server, entries, delete=single is None)
 
@@ -187,13 +186,11 @@ class SyncZabbixSyncMixin:
         name_filter = model.get_name_filter(entry)
         if name_filter is None:
             return None
-        candidates = list(
-            queryset.filter(name_filter)
-            .filter(Q(zid__isnull=True) | ~Q(zid__in=zids))
-            .distinct()[:2]
-        )
+        candidates = list(queryset.filter(name_filter).filter(Q(zid__isnull=True) | ~Q(zid__in=zids)).distinct()[:2])
         if len(candidates) > 1:
-            raise ValueError(f'Multiple {model._meta.verbose_name_plural} match {entry.get(model.get_name_field_name())}')
+            raise ValueError(
+                f'Multiple {model._meta.verbose_name_plural} match {entry.get(model.get_name_field_name())}'
+            )
         return candidates[0] if candidates else None
 
     def sync_entry(self, model, server, entry, queryset, zids, skip=None):
@@ -260,11 +257,7 @@ class SyncZabbixSyncMixin:
         item.name = entry.get('name') or entry.get('host')
         self.set_description(item, entry)
         group_id = _zid(entry.get('proxy_groupid'))
-        item.group = (
-            ZabbixProxyGroup.objects.filter(server=server, zid=group_id).first()
-            if group_id
-            else None
-        )
+        item.group = ZabbixProxyGroup.objects.filter(server=server, zid=group_id).first() if group_id else None
 
     def apply_zabbixtemplate(self, item, entry, server):
         item.name = entry.get('name')
@@ -319,9 +312,9 @@ class SyncZabbixSyncMixin:
         name_filter = Q(name=name) | Q(custom_field_data__zabbix_hostid=entry.get('hostid'))
         hosts = ZabbixHost.objects.filter(server=server)
         for model in (Device, VirtualDeviceContext, VirtualChassis, VirtualMachine):
-            assigned = hosts.filter(
-                assigned_object_type=ContentType.objects.get_for_model(model)
-            ).values_list('assigned_object_id', flat=True)
+            assigned = hosts.filter(assigned_object_type=ContentType.objects.get_for_model(model)).values_list(
+                'assigned_object_id', flat=True
+            )
             matches = list(model.objects.filter(name_filter).exclude(pk__in=assigned)[:2])
             if len(matches) > 1:
                 self.log.warning(f'Multiple {model._meta.verbose_name_plural} named {name}; skipping')
@@ -480,7 +473,7 @@ class SyncZabbixSyncMixin:
                 server,
                 hosts,
                 delete=single is None,
-                skip=lambda host: host.pk in pending,
+                skip=lambda host: host.pk in pending and host.discovered is False,
             )
             self.sync_entries(
                 ZabbixHostInterface,
@@ -495,7 +488,8 @@ class SyncZabbixSyncMixin:
                 macros,
                 skip=lambda macro: macro.host_id in pending,
                 delete_scope=(
-                    ZabbixHostMacro.objects.filter(host=single) if single is not None
+                    ZabbixHostMacro.objects.filter(host=single)
+                    if single is not None
                     else ZabbixHostMacro.objects.filter(host__server=server).exclude(host_id__in=pending)
                 ),
             )
@@ -533,6 +527,7 @@ class SyncZabbixSyncMixin:
 #
 # Manual sync jobs
 #
+
 
 class ManualSyncZabbixProxyGroups(SyncZabbixSyncMixin, JobInstanceMixin, JobRunner):
     class Meta:
@@ -598,6 +593,7 @@ class ManualSyncZabbixHostInterfaces(SyncZabbixSyncMixin, JobInstanceMixin, JobR
 #
 # Deprecated system jobs
 #
+
 
 class _RetiredSystemJob(JobRunner):
     """

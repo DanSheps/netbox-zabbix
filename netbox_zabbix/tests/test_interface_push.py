@@ -68,6 +68,23 @@ class PushInterfacesTests(SimpleTestCase):
         api.host.update.assert_called_once_with(hostid='10084', interfaces=[{**AGENT, 'main': '1'}])
         self.assertEqual(interface.zid, 7)
 
+    def test_duplicate_default_interface_is_ignored(self):
+        api = mock.Mock()
+        api.hostinterface.get.return_value = [remote_interface(1)]
+        api.host.update.side_effect = Exception('Host cannot have more then one default interface of the same type')
+        new = SimpleNamespace(pk=2, zid=None)
+        objects = self.push(api, [new], [{**AGENT, 'main': '1', 'ip': '192.0.2.2'}])
+
+        self.assertIsNone(new.zid)
+        objects.filter.assert_not_called()
+
+    def test_other_interface_errors_are_raised(self):
+        api = mock.Mock()
+        api.hostinterface.get.return_value = []
+        api.host.update.side_effect = RuntimeError('Something else')
+        with self.assertRaises(RuntimeError):
+            self.push(api, [SimpleNamespace(pk=1, zid=None)], [{**AGENT, 'main': '1'}])
+
     def test_no_interfaces(self):
         api = mock.Mock()
         api.hostinterface.get.return_value = []

@@ -44,6 +44,11 @@ __all__ = (
 
 logger = logging.getLogger('netbox.plugins.netbox_zabbix')
 
+# Zabbix rejects a full host update for a host created by low-level discovery
+DISCOVERED_HOST_UPDATE_ERROR = 'Cannot update "host" for a discovered host'
+# Zabbix rejects a host update in which two interfaces of the same type are both default
+DUPLICATE_DEFAULT_INTERFACE_ERROR = 'Host cannot have more than one default interface of the same type'
+
 DEFAULT_PORTS = {
     ZabbixHostInterfaceTypeChoices.AGENT: '10050',
     ZabbixHostInterfaceTypeChoices.SNMP: '161',
@@ -92,7 +97,6 @@ def delete_zabbix_object(server, api_name, zid, log=logger):
 
 
 class PushZabbixHostsMixin:
-
     @property
     def log(self):
         return getattr(self, 'logger', logger)
@@ -291,7 +295,19 @@ class PushZabbixHostsMixin:
             self.push_macros(api, host)
             self.log.info(f'Created {host} in Zabbix (host ID {host.zid})')
         else:
-            api.host.update(hostid=str(host.zid), **data)
+            try:
+                api.host.update(hostid=str(host.zid), **data)
+            except Exception as e:
+                if DISCOVERED_HOST_UPDATE_ERROR not in str(e):
+                    raise
+                # Zabbix re ports the host as discovered: treat it as one and push only its macros
+                host.discovered = True
+                host.full_clean()
+                host.save()
+                ZabbixHost.objects.filter(pk=host.pk).update(discovered=True)
+                self.log.info(f'{host} is a discovered host in Zabbix; updating its macros only')
+                self.push_discovered_host(api, host)
+                return
             self.push_interfaces(api, host, interfaces)
             self.push_macros(api, host)
             self.log.info(f'Updated {host} in Zabbix (host ID {host.zid})')
@@ -342,7 +358,15 @@ class PushZabbixHostsMixin:
 
         if not payloads:
             return
-        api.host.update(hostid=str(host.zid), interfaces=payloads)
+        try:
+            api.host.update(hostid=str(host.zid), interfaces=payloads)
+        except Exception as e:
+            if DUPLICATE_DEFAULT_INTERFACE_ERROR not in str(e):
+                self.log.error(f'{DUPLICATE_DEFAULT_INTERFACE_ERROR}::{e}')
+                raise
+            # Zabbix already holds a default interface of this type; leave interfaces as they are
+            self.log.warning(f'Skipped interface sync for {host}: {e}')
+            return
         self.link_interfaces(api, host, [i for i in interfaces if i.zid is None], known=remote.keys())
 
     def push_macros(self, api, host):

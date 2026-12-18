@@ -15,11 +15,16 @@ from collections import defaultdict
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
-from dcim.models import VirtualChassis
+from dcim.models import VirtualChassis, VirtualDeviceContext, Device
 from extras.conditions import ConditionSet, InvalidCondition
 from extras.events import serialize_for_event
 from netbox.jobs import JobRunner
-from netbox_zabbix.serializers import ZabbixVirtualChassisSerializer
+from netbox_zabbix.serializers import (
+    ZabbixVirtualChassisSerializer,
+    ZabbixVirtualDeviceContextSerializer,
+    ZabbixDeviceSerializer,
+    ZabbixVirtualMachineSerializer,
+)
 from utilities.jinja2 import render_jinja2
 
 from netbox_zabbix.jobs.common import deferred_deletions, job_event_tracking
@@ -45,6 +50,8 @@ __all__ = (
     'get_child_lookups',
     'rule_description',
 )
+
+from virtualization.models import VirtualMachine
 
 logger = logging.getLogger('netbox.plugins.netbox_zabbix')
 
@@ -244,11 +251,17 @@ class ApplyZabbixRulesMixin:
         cache = self.__dict__.setdefault('_rule_data_cache', {})
         key = (obj._meta.label_lower, obj.pk)
         if key not in cache:
+            serializer_context = {
+                'request': None,
+            }
             if isinstance(obj, VirtualChassis):
-                serializer_context = {
-                    'request': None,
-                }
                 cache[key] = ZabbixVirtualChassisSerializer(obj, context=serializer_context).data
+            elif isinstance(obj, VirtualDeviceContext):
+                cache[key] = ZabbixVirtualDeviceContextSerializer(obj, context=serializer_context).data
+            elif isinstance(obj, VirtualMachine):
+                cache[key] = ZabbixVirtualMachineSerializer(obj, context=serializer_context).data
+            elif isinstance(obj, Device):
+                cache[key] = ZabbixDeviceSerializer(obj, context=serializer_context).data
             else:
                 cache[key] = serialize_for_event(obj)
         return cache[key]
